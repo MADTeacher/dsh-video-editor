@@ -2,6 +2,12 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — на [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [Unreleased]
+
+### Документация
+
+- README переписан как короткая точка входа для пользователей и агентов; подробности вынесены в `docs/USER_GUIDE.md`, `docs/TOOLS.md`, `docs/CONFIGURATION.md` и `docs/ARCHITECTURE.md`. `docs/UPSTREAM.md`, `AGENTS.md` и `CONTRIBUTING.md` приведены в соответствие с кодом, убраны устаревшие журналы ручных прогонов и повторяющиеся оговорки.
+
 ## [0.4.0] - 2026-12-31
 
 ### Добавлено
