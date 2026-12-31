@@ -5,30 +5,44 @@
 ## Карта репозитория
 
 ```text
-index.js                      ESM-вход host-плагина (реэкспорт dist/host/index.js)
-cordis.patch.yml              вставка строки video-editor в профиль
-src/shared/contracts.ts       типы, имена инструментов/команд/маршрутов
-src/host/index.ts             apply(): конфиг, реестр, сервис, движок, gate, команды, маршруты
-src/host/registry.ts          ProjectRegistry: state.json
-src/host/service.ts           VideoEditorService: проект по сессии/workspaceId, состояние, выделения
-src/host/gate.ts              AgentGate: инструменты/промпт/навык на скоупе агента
-src/host/tools.ts             инструменты video_* и их контекст/ошибки
-src/host/editor.ts            VideoEditorEngine: импорт, загрузка, транскрипт, резы/update, undo/redo, проекты, рендер с crop, previewPlan (MSE), кадры
-src/host/ffmpeg.ts            поиск ffmpeg/ffprobe (включая управляемую сборку), spawn без shell, probeMedia
-src/host/runtime.ts           самодостаточная подготовка: uv/Python/export GigaAM/ffmpeg, манифесты, single-flight, журнал
-src/host/subtitles.ts         SRT/ASS, реплики из слов, пересчёт таймкодов
-src/host/routes.ts            маршруты, UI-команды, медиа-поток с Range, stream (ffmpeg stdout), upload (поток на диск)
-src/host/commands.ts          слэш-команда /video_editor
-src/host/selection.ts         нормализация, сборка/разбор выделения, чтение истории
-src/host/guide.ts             промпт, навык и тематические гайды агента (video_guide)
-src/host/errors.ts            коды ошибок и конверт {ok:false,error}
-src/client/index.tsx          панель в левом меню, вкладка, MSE/Blob-предпросмотр, многодорожечный таймлайн с drag резов, загрузка, история, управление проектами
-python/gigaam_transcribe.py   сайдкар GigaAM (JSON в stdout, UTF-8)
-python/export_gigaam_v4.py    одноразовый экспорт официального checkpoint GigaAM-v4 в ONNX (fp32, опционально fp16)
-python/video_editor_asr/      адаптер ASR: mel, VAD, GigaAM, постобработка текста
-scripts/build.mjs             esbuild: host ESM + client lazy-CJS
-tests/                        vitest: реестр, выделение, сервис, маршруты, инструменты, gate, ffmpeg, рантайм, субтитры, движок
-docs/                         руководства и справочники (USER_GUIDE, TOOLS, CONFIGURATION, ARCHITECTURE, UPSTREAM)
+dsh-video-editor/
+├── index.js                      ESM-вход host-плагина (реэкспорт dist/host/index.js)
+├── cordis.patch.yml              вставка строки video-editor в профиль
+├── package.json                  манифест плагина, скрипты сборки/тестов, список файлов пакета
+├── scripts/
+│   └── build.mjs                 esbuild: host ESM + client lazy-CJS
+├── src/
+│   ├── shared/
+│   │   └── contracts.ts          типы, имена инструментов/команд/маршрутов
+│   ├── host/
+│   │   ├── index.ts              apply(): конфиг, реестр, сервис, движок, gate, команды, маршруты
+│   │   ├── registry.ts           ProjectRegistry: state.json
+│   │   ├── service.ts            VideoEditorService: проект по сессии/workspaceId, состояние, выделения
+│   │   ├── gate.ts               AgentGate: инструменты/промпт/навык на скоупе агента
+│   │   ├── tools.ts              инструменты video_* и их контекст/ошибки
+│   │   ├── editor.ts             VideoEditorEngine: импорт, загрузка, транскрипт, резы/update, undo/redo, проекты, рендер с crop, previewPlan (MSE), кадры
+│   │   ├── ffmpeg.ts             поиск ffmpeg/ffprobe (включая управляемую сборку), spawn без shell, probeMedia
+│   │   ├── runtime.ts            самодостаточная подготовка: uv/Python/export GigaAM/ffmpeg, манифесты, single-flight, журнал
+│   │   ├── subtitles.ts          SRT/ASS, реплики из слов, пересчёт таймкодов
+│   │   ├── routes.ts             маршруты, UI-команды, медиа-поток с Range, stream (ffmpeg stdout), upload (поток на диск)
+│   │   ├── commands.ts           слэш-команда /video_editor
+│   │   ├── selection.ts          нормализация, сборка/разбор выделения, чтение истории
+│   │   ├── guide.ts              промпт, навык и тематические гайды агента (video_guide)
+│   │   └── errors.ts             коды ошибок и конверт {ok:false,error}
+│   └── client/
+│       └── index.tsx             панель в левом меню, вкладка, MSE/Blob-предпросмотр, многодорожечный таймлайн с drag резов, загрузка, история, управление проектами
+├── python/
+│   ├── gigaam_transcribe.py      сайдкар GigaAM (JSON в stdout, UTF-8)
+│   ├── export_gigaam_v4.py       одноразовый экспорт официального checkpoint GigaAM-v4 в ONNX (fp32, опционально fp16)
+│   └── video_editor_asr/         адаптер ASR
+│       ├── __init__.py           общие типы и ленивый диспетчер бэкендов
+│       ├── mel.py                log-mel признаки на numpy (совместимы с GigaAM)
+│       ├── vad.py                Silero VAD v5 на ONNX Runtime и сегментация речи
+│       ├── gigaam.py             GigaAM-v4 CTC на ONNX Runtime, слова и таймкоды
+│       └── text.py               разбор пунктуации в токенах
+├── tests/                        vitest: реестр, выделение, сервис, маршруты, инструменты, gate, ffmpeg, рантайм, субтитры, движок
+├── docs/                         руководства и справочники (USER_GUIDE, TOOLS, CONFIGURATION, ARCHITECTURE, UPSTREAM)
+└── dist/                         результат npm run build (host/index.js, client.js); не коммитится
 ```
 
 ## Поток данных и гейтинг
