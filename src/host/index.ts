@@ -1,10 +1,11 @@
 /**
  * Host entry of the Video Editor plugin (`@madteacher/dsh-video-editor`).
  *
- * Phase 0 scaffold: per-project enablement state, HTTP routes for the Client
- * tab, the `/video_editor` slash command, the `video_*` agent tools, the
- * per-agent capability gate (tools/prompt/skill only in enabled projects), and
- * the selection bridge (UI selection -> agent.inject -> video_selection_get).
+ * Working local editor: per-project enablement state, the VideoEditorEngine
+ * (import, GigaAM transcript, cuts, subtitles, ffmpeg render, frames), HTTP
+ * routes for the Client tab and media, the `/video_editor` slash command,
+ * the `video_*` agent tools, the per-agent capability gate (tools/prompt/skill
+ * only in enabled projects), and the selection bridge (UI -> agent.inject).
  *
  * Deliberately imports no `@deepseek-ai/*` packages: the DSH/Cordis context is
  * typed structurally, so the bundle has no runtime dependencies beyond Node.
@@ -17,6 +18,7 @@ import { registerCommands } from './commands.js';
 import { registerRoutes } from './routes.js';
 import { VideoEditorService } from './service.js';
 import { createVideoTools } from './tools.js';
+import { VideoEditorEngine, type EditorOptions } from './editor.js';
 
 export const name = 'video-editor';
 
@@ -26,6 +28,15 @@ export const inject = ['tools', 'agents', 'commands', 'workspaceRegistry', 'syst
 export interface PluginConfig {
   /** Optional data directory override (state.json lives here). */
   readonly dataDir?: string;
+  /** Optional ffmpeg/ffprobe overrides; by default PATH and the WinGet build are probed. */
+  readonly ffmpegPath?: string;
+  readonly ffprobePath?: string;
+  /** Checkout containing GigaAM models and the Python runtime (default: sibling ../madvoice or ~/Documents/GitHub/madvoice). */
+  readonly madvoicePath?: string;
+  /** Python executable override for the GigaAM sidecar; by default <madvoice>/.venv is used. */
+  readonly pythonPath?: string;
+  /** ONNX Runtime provider for GigaAM: auto, dml or cpu (default cpu). */
+  readonly asrProvider?: 'auto' | 'dml' | 'cpu';
 }
 
 /** Resolves the plugin data directory: config override, env override, profile dir, or home fallback. */
@@ -47,15 +58,33 @@ export function apply(ctx: unknown, rawConfig: unknown = {}): void {
     agents?: unknown;
   };
   const dataDir = resolveDataDir(rawConfig);
+  const config = (typeof rawConfig === 'object' && rawConfig !== null ? rawConfig : {}) as Record<string, unknown>;
+  const text = (key: string): string | undefined => {
+    const value = config[key];
+    return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+  };
+  const provider = config.asrProvider;
+  const ffmpegOverride: EditorOptions['ffmpeg'] = {
+    ...(text('ffmpegPath') !== undefined ? { ffmpegPath: text('ffmpegPath') } : {}),
+    ...(text('ffprobePath') !== undefined ? { ffprobePath: text('ffprobePath') } : {}),
+  };
+  const editorOptions: EditorOptions = {
+    dataDir,
+    ...(ffmpegOverride !== undefined ? { ffmpeg: ffmpegOverride } : {}),
+    ...(text('madvoicePath') !== undefined ? { madvoicePath: text('madvoicePath') } : {}),
+    ...(text('pythonPath') !== undefined ? { pythonPath: text('pythonPath') } : {}),
+    ...(provider === 'auto' || provider === 'dml' || provider === 'cpu' ? { asrProvider: provider } : {}),
+  };
+  const editor = new VideoEditorEngine(editorOptions);
   const registry = new ProjectRegistry(join(dataDir, 'state.json'));
   const service = new VideoEditorService(registry);
   // Tool definitions are created once; each enabled agent receives them on its
   // own scoped context, so other projects have no `video_*` tools at all.
-  const tools = createVideoTools(host, service);
+  const tools = createVideoTools(host, service, editor);
   const gate = new AgentGate(host as never, service, tools);
 
   registerCommands(ctx, host, service, gate);
-  registerRoutes(ctx, service, gate);
+  registerRoutes(ctx, service, gate, editor);
   gate.install();
   gate.syncAll();
 }

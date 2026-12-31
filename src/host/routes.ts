@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createReadStream, statSync } from 'node:fs';
 import { ERROR_CODES, HostError, fail, ok, toEnvelope } from './errors.js';
 import type { Envelope } from '../shared/contracts.js';
 import type { AgentGate } from './gate.js';
 import type { HostContextLike, VideoEditorService } from './service.js';
+import type { VideoEditorEngine } from './editor.js';
 import { buildSelectionMessage, normalizeSelectionData } from './selection.js';
 import { ROUTES, UI_COMMANDS, type UiCommandName } from '../shared/contracts.js';
 
@@ -63,6 +65,7 @@ export type FetchHandler = (request: Request) => Promise<Response>;
 export interface FetchHandlers {
   readonly projects: FetchHandler;
   readonly ui: FetchHandler;
+  readonly editor: FetchHandler;
 }
 
 export interface UiRequest {
@@ -70,6 +73,7 @@ export interface UiRequest {
   readonly args?: unknown;
   readonly sessionId?: unknown;
   readonly workspaceId?: unknown;
+  readonly projectId?: unknown;
 }
 
 /** The single implementation behind POST /video-editor/ui (shared with tests). */
@@ -78,6 +82,7 @@ export async function runUiCommand(
   service: VideoEditorService,
   gate: Pick<AgentGate, 'syncAll'>,
   request: UiRequest,
+  editor?: VideoEditorEngine,
 ): Promise<{ status: number; body: Envelope }> {
   try {
     const command = typeof request.command === 'string' ? (request.command as UiCommandName) : null;
@@ -102,6 +107,44 @@ export async function runUiCommand(
     }
 
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
+    const editorCommands: readonly UiCommandName[] = ['import', 'cut_add', 'cut_remove', 'cut_clear', 'cut_suggest', 'transcribe', 'render'];
+    if (editorCommands.includes(command)) {
+      if (editor === undefined) throw new HostError(ERROR_CODES.INTERNAL, 'движок видеоредактора не инициализирован');
+      const workspaceId = typeof request.workspaceId === 'string' ? request.workspaceId.trim() : '';
+      if (workspaceId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+      const workspaceInfo = service.requireWorkspace(host, workspaceId);
+      const projectId = typeof request.projectId === 'string' && request.projectId.trim() !== '' ? request.projectId.trim() : null;
+      let extra: Record<string, unknown> = {};
+      let resultProjectId: string | null = projectId;
+      if (command === 'import') {
+        const imported = await editor.importVideo(workspaceId, workspaceInfo.path, args.path, args.title);
+        resultProjectId = imported.id;
+      } else if (command === 'cut_add') {
+        editor.addCut(workspaceId, projectId, args.start, args.end, args.why);
+      } else if (command === 'cut_remove') {
+        editor.removeCut(workspaceId, projectId, args.index);
+      } else if (command === 'cut_clear') {
+        editor.clearCuts(workspaceId, projectId);
+      } else if (command === 'cut_suggest') {
+        editor.suggestCuts(workspaceId, projectId, args.silence);
+      } else if (command === 'transcribe') {
+        await editor.transcribe(workspaceId, projectId, { force: args.force === true });
+      } else {
+        const patch: Record<string, unknown> = {};
+        for (const key of ['format', 'draft', 'subtitles']) {
+          if (args[key] !== undefined) patch[key] = args[key];
+        }
+        const rendered = await editor.render(workspaceId, projectId, patch, args.output);
+        extra = {
+          render: rendered.render,
+          srtPath: rendered.srtPath,
+          assPath: rendered.assPath,
+        };
+      }
+      const state = editor.editorState(workspaceId, resultProjectId);
+      return { status: 200, body: ok({ ...extra, editor: state }) };
+    }
+
     if (sessionId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'sessionId: ожидается непустая строка');
 
     if (command === 'state') {
@@ -155,14 +198,19 @@ export async function runUiCommand(
   }
 }
 
-function createUiHandler(host: RoutesHost, service: VideoEditorService, gate: Pick<AgentGate, 'syncAll'>): (request: Request) => Promise<Response> {
+function createUiHandler(
+  host: RoutesHost,
+  service: VideoEditorService,
+  gate: Pick<AgentGate, 'syncAll'>,
+  editor?: VideoEditorEngine,
+): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
     if (request.method !== 'POST') {
       return json(405, fail(ERROR_CODES.INVALID_ARGUMENT, 'метод не поддерживается: ожидается POST'), { allow: 'POST' });
     }
     try {
       const body = await readJsonBody(request);
-      const result = await runUiCommand(host, service, gate, body as unknown as UiRequest);
+      const result = await runUiCommand(host, service, gate, body as unknown as UiRequest, editor);
       return json(result.status, result.body);
     } catch (error) {
       return json(400, toEnvelope(error));
@@ -171,14 +219,35 @@ function createUiHandler(host: RoutesHost, service: VideoEditorService, gate: Pi
 }
 
 /** Fetch-level handler set shared by the Node adapter and the tests. */
-export function createFetchHandlers(host: RoutesHost, service: VideoEditorService, gate: Pick<AgentGate, 'syncAll'>): FetchHandlers {
+export function createFetchHandlers(
+  host: RoutesHost,
+  service: VideoEditorService,
+  gate: Pick<AgentGate, 'syncAll'>,
+  editor?: VideoEditorEngine,
+): FetchHandlers {
   const projects: FetchHandler = async (request) => {
     if (request.method !== 'GET') {
       return json(405, fail(ERROR_CODES.INVALID_ARGUMENT, 'метод не поддерживается: ожидается GET'), { allow: 'GET' });
     }
     return json(200, ok({ projects: service.listEnabled() }));
   };
-  return { projects, ui: createUiHandler(host, service, gate) };
+  const editorHandler: FetchHandler = async (request) => {
+    if (request.method !== 'GET') {
+      return json(405, fail(ERROR_CODES.INVALID_ARGUMENT, 'метод не поддерживается: ожидается GET'), { allow: 'GET' });
+    }
+    try {
+      if (editor === undefined) throw new HostError(ERROR_CODES.INTERNAL, 'движок видеоредактора не инициализирован');
+      const url = new URL(request.url);
+      const workspaceId = (url.searchParams.get('workspaceId') ?? '').trim();
+      if (workspaceId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+      service.requireWorkspace(host, workspaceId);
+      const projectId = (url.searchParams.get('projectId') ?? '').trim();
+      return json(200, ok({ editor: editor.editorState(workspaceId, projectId === '' ? null : projectId) }));
+    } catch (error) {
+      return json(200, toEnvelope(error));
+    }
+  };
+  return { projects, ui: createUiHandler(host, service, gate, editor), editor: editorHandler };
 }
 
 type BodyRead = { readonly ok: true; readonly body: Buffer } | { readonly ok: false; readonly tooLarge: boolean; readonly message: string };
@@ -257,8 +326,101 @@ function toNodeHandler(fetchHandler: FetchHandler): WebRouteDefinition['handler'
   };
 }
 
+export function createMediaHandler(host: RoutesHost, service: VideoEditorService, editor?: VideoEditorEngine): WebRouteDefinition['handler'] {
+  return async (req, res) => {
+    try {
+      const method = (req.method ?? 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD') {
+        sendNodeJson(res, 405, fail(ERROR_CODES.INVALID_ARGUMENT, 'метод не поддерживается: ожидаются GET или HEAD'), { allow: 'GET, HEAD' });
+        return;
+      }
+      if (editor === undefined) throw new HostError(ERROR_CODES.INTERNAL, 'движок видеоредактора не инициализирован');
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const workspaceId = (url.searchParams.get('workspaceId') ?? '').trim();
+      const projectId = (url.searchParams.get('projectId') ?? '').trim();
+      const kind = url.searchParams.get('kind') ?? 'source';
+      if (workspaceId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+      if (projectId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'projectId: ожидается непустая строка');
+      service.requireWorkspace(host, workspaceId);
+      const media = editor.mediaFile(workspaceId, projectId, kind);
+      const stat = statSync(media.file);
+      const size = stat.size;
+      let start = 0;
+      let end = size - 1;
+      let status = 200;
+      let contentRange: string | null = null;
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && rangeHeader.trim() !== '') {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+        if (match === null || (match[1] === '' && match[2] === '') || size === 0) {
+          res.statusCode = 416;
+          res.setHeader('content-range', `bytes */${size}`);
+          res.end();
+          return;
+        }
+        if (match[1] === '') {
+          const suffix = Number(match[2]);
+          start = Math.max(0, size - suffix);
+        } else {
+          start = Number(match[1]);
+          if (match[2] !== '') end = Math.min(size - 1, Number(match[2]));
+        }
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
+          res.statusCode = 416;
+          res.setHeader('content-range', `bytes */${size}`);
+          res.end();
+          return;
+        }
+        status = 206;
+        contentRange = `bytes ${start}-${end}/${size}`;
+      }
+      res.statusCode = status;
+      res.setHeader('content-type', media.mediaType);
+      res.setHeader('accept-ranges', 'bytes');
+      res.setHeader('content-length', String(Math.max(0, end - start + 1)));
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('x-content-type-options', 'nosniff');
+      if (contentRange !== null) res.setHeader('content-range', contentRange);
+      if (method === 'HEAD' || size === 0) {
+        res.end();
+        return;
+      }
+      await new Promise<void>((resolve, reject) => {
+        const stream = createReadStream(media.file, { start, end });
+        let done = false;
+        const finish = (error?: unknown): void => {
+          if (done) return;
+          done = true;
+          stream.destroy();
+          if (error !== undefined) reject(error);
+          else resolve();
+        };
+        stream.on('error', finish);
+        res.on('error', finish);
+        res.on('close', () => finish());
+        res.on('finish', () => finish());
+        stream.pipe(res);
+      });
+    } catch (error) {
+      if (!res.headersSent) {
+        const status = error instanceof HostError
+          ? error.code === ERROR_CODES.NOT_FOUND ? 404 : error.code === ERROR_CODES.INVALID_ARGUMENT ? 400 : 500
+          : 500;
+        sendNodeJson(res, status, toEnvelope(error));
+      } else {
+        try { res.end(); } catch { /* response already gone */ }
+      }
+    }
+  };
+}
+
 /** Registers the HTTP routes on the optional `webServer` service. */
-export function registerRoutes(ctx: unknown, service: VideoEditorService, gate: Pick<AgentGate, 'syncAll'>): void {
+export function registerRoutes(
+  ctx: unknown,
+  service: VideoEditorService,
+  gate: Pick<AgentGate, 'syncAll'>,
+  editor?: VideoEditorEngine,
+): void {
   const host = ctx as RoutesHost;
   const getService = (context: Record<string, unknown>, name: string): unknown => {
     const get = context.get;
@@ -273,11 +435,15 @@ export function registerRoutes(ctx: unknown, service: VideoEditorService, gate: 
     return context[name];
   };
 
-  const handlers = createFetchHandlers(host, service, gate);
+  const handlers = createFetchHandlers(host, service, gate, editor);
   const routes: WebRouteDefinition[] = [
     { kind: 'exact', path: ROUTES.projects, auth: 'required', handler: toNodeHandler(handlers.projects) },
     { kind: 'exact', path: ROUTES.ui, auth: 'required', handler: toNodeHandler(handlers.ui) },
   ];
+  if (editor !== undefined) {
+    routes.push({ kind: 'exact', path: ROUTES.editor, auth: 'required', handler: toNodeHandler(handlers.editor) });
+    routes.push({ kind: 'exact', path: ROUTES.media, auth: 'required', handler: createMediaHandler(host, service, editor) });
+  }
 
   const registerOn = (context: Record<string, unknown>, webServer: WebServerLike): void => {
     const effect = typeof context.effect === 'function'

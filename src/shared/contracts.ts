@@ -56,6 +56,13 @@ export const VIDEO_TOOL_NAMES = [
   'video_state',
   'video_guide',
   'video_selection_get',
+  'video_import',
+  'video_transcribe',
+  'video_transcript_import',
+  'video_cut',
+  'video_style',
+  'video_render',
+  'video_frames',
 ] as const;
 
 export type VideoToolName = (typeof VIDEO_TOOL_NAMES)[number];
@@ -68,6 +75,13 @@ export const UI_COMMANDS = [
   'workspace_enable',
   'workspace_disable',
   'selection_set',
+  'import',
+  'cut_add',
+  'cut_remove',
+  'cut_clear',
+  'cut_suggest',
+  'transcribe',
+  'render',
 ] as const;
 
 export type UiCommandName = (typeof UI_COMMANDS)[number];
@@ -76,4 +90,6 @@ export type UiCommandName = (typeof UI_COMMANDS)[number];
 export const ROUTES = {
   projects: '/video-editor/projects',
   ui: '/video-editor/ui',
+  editor: '/video-editor/editor',
+  media: '/video-editor/media',
 } as const;

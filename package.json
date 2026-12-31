@@ -1,6 +1,6 @@
 {
   "name": "@madteacher/dsh-video-editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Video editor plugin for DeepSeek Harness: agent-first montage by transcript (transcribe, cuts, reels, subtitles, render) with a chat tab for review and manual touches.",
   "keywords": [
     "deepseek-harness",
@@ -27,6 +27,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
+    "python",
     "icon.svg",
     "README.md",
     "LICENSE"

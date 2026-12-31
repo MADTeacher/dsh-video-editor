@@ -21,8 +21,8 @@ function isProjectRecord(value: unknown, workspaceId: string): value is ProjectR
 }
 
 /**
- * Per-profile list of enabled DSH projects (workspaces). The JSON file is the
- * only durable state of Phase 0: a project is enabled iff it has a record.
+ * Per-profile list of enabled DSH projects (workspaces). A project is enabled
+ * iff it has a record in state.json; video projects live under editor/.
  * Writes are atomic (tmp + rename); a corrupt file is treated as "nothing
  * enabled" rather than crashing plugin activation.
  */

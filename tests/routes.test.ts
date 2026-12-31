@@ -1,12 +1,17 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProjectRegistry } from '../src/host/registry.js';
 import { VideoEditorService } from '../src/host/service.js';
-import { createFetchHandlers, registerRoutes, runUiCommand, type WebRouteDefinition } from '../src/host/routes.js';
+import { createFetchHandlers, createMediaHandler, registerRoutes, runUiCommand, type WebRouteDefinition } from '../src/host/routes.js';
+import { VideoEditorEngine } from '../src/host/editor.js';
 import { ROUTES } from '../src/shared/contracts.js';
 import { makeFakeAgent, makeFakeHost, selectionTextOf } from './helpers.js';
+import { ffmpegPair, makeSampleVideo, SAMPLE_SRT } from './fixtures.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -183,4 +188,179 @@ describe('HTTP routes registration', () => {
     expect(invalidJson.status).toBe(400);
     expect(calls).toEqual([]);
   });
+});
+
+describe('editor HTTP routes and UI commands (real ffmpeg)', () => {
+  it('serves editor state, applies cuts and render via UI, and streams bounded media ranges', async (context) => {
+    const pair = ffmpegPair();
+    if (pair === null) {
+      context.skip();
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-video-editor-routes-'));
+    dirs.push(dir);
+    const workspaceRoot = join(dir, 'workspace');
+    mkdirSync(workspaceRoot, { recursive: true });
+    const videoPath = join(workspaceRoot, 'sample.mp4');
+    await makeSampleVideo(pair, videoPath);
+    writeFileSync(join(workspaceRoot, 'subs.srt'), SAMPLE_SRT, 'utf8');
+    const registry = new ProjectRegistry(join(dir, 'state.json'));
+    const service = new VideoEditorService(registry);
+    registry.enable({ workspaceId: 'ws-1', path: workspaceRoot, title: 'Видео' });
+    const { host } = makeFakeHost({
+      'sess-1': { workspaceId: 'ws-1', path: workspaceRoot, title: 'Видео' },
+    });
+    const gate = { syncAll: () => undefined };
+    const engine = new VideoEditorEngine({
+      dataDir: join(dir, 'data'),
+      ffmpeg: { ffmpegPath: pair.ffmpeg, ffprobePath: pair.ffprobe },
+      renderTimeoutMs: 120_000,
+    });
+    const handlers = createFetchHandlers(host, service, gate, engine);
+    const postUi = async (body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> => {
+      const response = await handlers.ui(new Request('http://127.0.0.1:1/video-editor/ui', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }));
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
+
+    const imported = await postUi({ command: 'import', workspaceId: 'ws-1', args: { path: 'sample.mp4', title: 'Ролик' } });
+    expect(imported.status).toBe(200);
+    expect(imported.body).toMatchObject({
+      ok: true,
+      editor: { project: { title: 'Ролик', sourcePath: videoPath, transcript: null, cuts: [] } },
+    });
+    const projectId = (imported.body.editor as { activeProjectId: string }).activeProjectId;
+    expect(projectId).toBeTruthy();
+    const badImport = await postUi({ command: 'import', workspaceId: 'ws-1', args: { path: 'missing.mp4' } });
+    expect(badImport.body).toMatchObject({ ok: false, error: { code: 'E404' } });
+    engine.importTranscript('ws-1', workspaceRoot, projectId, 'subs.srt');
+    const project = { id: projectId };
+
+    const stateResponse = await handlers.editor(new Request(`http://127.0.0.1:1/video-editor/editor?workspaceId=ws-1`));
+    expect(stateResponse.status).toBe(200);
+    expect(await stateResponse.json()).toMatchObject({
+      ok: true,
+      editor: {
+        workspaceId: 'ws-1',
+        activeProjectId: project.id,
+        project: { id: project.id, title: 'Ролик', cuts: [], transcript: { cues: [{ text: 'Привет, мир' }, { text: 'Второй кадр' }] } },
+      },
+    });
+    const missingProject = await handlers.editor(new Request(`http://127.0.0.1:1/video-editor/editor?workspaceId=ws-1&projectId=missing`));
+    expect(await missingProject.json()).toMatchObject({ ok: false, error: { code: 'E404' } });
+    const noWorkspace = await handlers.editor(new Request('http://127.0.0.1:1/video-editor/editor'));
+    expect(await noWorkspace.json()).toMatchObject({ ok: false, error: { code: 'E400' } });
+    const wrongMethod = await handlers.editor(new Request('http://127.0.0.1:1/video-editor/editor', { method: 'POST' }));
+    expect(wrongMethod.status).toBe(405);
+
+    const added = await postUi({ command: 'cut_add', workspaceId: 'ws-1', projectId: project.id, args: { start: 1.5, end: 2.5, why: 'из UI' } });
+    expect(added.status).toBe(200);
+    expect(added.body).toMatchObject({
+      ok: true,
+      editor: { project: { id: project.id, cuts: [{ start: 1.5, end: 2.5, why: 'из UI' }] } },
+    });
+    const bad = await postUi({ command: 'cut_add', workspaceId: 'ws-1', projectId: project.id, args: { start: 2, end: 1 } });
+    expect(bad.status).toBe(400);
+    expect(bad.body).toMatchObject({ ok: false, error: { code: 'E400' } });
+    const noWorkspaceUi = await postUi({ command: 'cut_add', args: { start: 1, end: 2 } });
+    expect(noWorkspaceUi.status).toBe(400);
+
+    const rendered = await postUi({
+      command: 'render',
+      workspaceId: 'ws-1',
+      projectId: project.id,
+      args: { format: 'landscape', draft: true, subtitles: 'off' },
+    });
+    expect(rendered.status).toBe(200);
+    expect(rendered.body).toMatchObject({
+      ok: true,
+      render: { format: 'landscape', draft: true, subtitles: 'off', width: 640, height: 360, cuts: 1 },
+      srtPath: null,
+      assPath: null,
+      editor: { project: { id: project.id, settings: { format: 'landscape', draft: true, subtitles: 'off' } } },
+    });
+    const render = rendered.body.render as { absolutePath: string; size: number };
+    const outputFile = render.absolutePath;
+
+    const removed = await postUi({ command: 'cut_remove', workspaceId: 'ws-1', projectId: project.id, args: { index: 1 } });
+    expect(removed.body).toMatchObject({ ok: true, editor: { project: { cuts: [] } } });
+    const cleared = await postUi({ command: 'cut_clear', workspaceId: 'ws-1', projectId: project.id, args: {} });
+    expect(cleared.body).toMatchObject({ ok: true, editor: { project: { cuts: [] } } });
+    const suggested = await postUi({ command: 'cut_suggest', workspaceId: 'ws-1', projectId: project.id, args: {} });
+    expect(suggested.body).toMatchObject({ ok: true, editor: { project: { cuts: [{ start: 1.65, end: 2.35 }] } } });
+
+    const mediaHandler = createMediaHandler(host, service, engine);
+    const server = createServer((req, res) => {
+      void Promise.resolve(mediaHandler(req, res)).catch(() => {
+        if (!res.headersSent) res.statusCode = 500;
+        res.end();
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}/video-editor/media`;
+    try {
+      const sourceUrl = `${base}?workspaceId=ws-1&projectId=${project.id}&kind=source`;
+      const head = await fetch(sourceUrl, { method: 'HEAD' });
+      expect(head.status).toBe(200);
+      expect(head.headers.get('content-type')).toBe('video/mp4');
+      expect(head.headers.get('accept-ranges')).toBe('bytes');
+      expect(head.headers.get('cache-control')).toBe('no-store');
+      expect(Number(head.headers.get('content-length'))).toBeGreaterThan(1000);
+      expect((await head.arrayBuffer()).byteLength).toBe(0);
+
+      const partial = await fetch(sourceUrl, { headers: { range: 'bytes=0-99' } });
+      expect(partial.status).toBe(206);
+      expect(partial.headers.get('content-range')).toMatch(/^bytes 0-99\/\d+$/);
+      expect(partial.headers.get('content-length')).toBe('100');
+      expect((await partial.arrayBuffer()).byteLength).toBe(100);
+
+      const suffix = await fetch(sourceUrl, { headers: { range: 'bytes=-50' } });
+      expect(suffix.status).toBe(206);
+      expect(suffix.headers.get('content-range')).toMatch(/^bytes \d+-\d+\/\d+$/);
+      expect(suffix.headers.get('content-length')).toBe('50');
+      expect((await suffix.arrayBuffer()).byteLength).toBe(50);
+
+      const outputUrl = `${base}?workspaceId=ws-1&projectId=${project.id}&kind=output`;
+      const output = await fetch(outputUrl, { headers: { range: 'bytes=0-31' } });
+      expect(output.status).toBe(206);
+      expect(output.headers.get('content-range')).toMatch(new RegExp(`^bytes 0-31/${render.size}$`));
+      expect((await output.arrayBuffer()).byteLength).toBe(32);
+
+      const badRange = await fetch(sourceUrl, { headers: { range: 'bytes=999999999-' } });
+      expect(badRange.status).toBe(416);
+      expect(badRange.headers.get('content-range')).toMatch(/^bytes \*\/\d+$/);
+
+      const traversal = await fetch(`${base}?workspaceId=ws-1&projectId=${encodeURIComponent('../../state')}&kind=source`);
+      expect(traversal.status).toBe(404);
+      expect(await traversal.json()).toMatchObject({ ok: false, error: { code: 'E404' } });
+
+      const unknownKind = await fetch(`${base}?workspaceId=ws-1&projectId=${project.id}&kind=other`);
+      expect(unknownKind.status).toBe(400);
+
+      const postMedia = await fetch(sourceUrl, { method: 'POST' });
+      expect(postMedia.status).toBe(405);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    const noEditorHandlers = createFetchHandlers(host, service, gate);
+    const unavailable = await noEditorHandlers.editor(new Request('http://127.0.0.1:1/video-editor/editor?workspaceId=ws-1'));
+    expect(await unavailable.json()).toMatchObject({ ok: false, error: { code: 'E500' } });
+
+    const routes: WebRouteDefinition[] = [];
+    const webServer = { register(route: WebRouteDefinition) { routes.push(route); return () => undefined; } };
+    const ctx = {
+      get: (name: string) => (name === 'webServer' ? webServer : host.get?.(name)),
+      effect: (cb: () => unknown) => cb(),
+    } as unknown as Record<string, unknown>;
+    registerRoutes(ctx, service, gate, engine);
+    expect(routes.map((route) => route.path)).toEqual([ROUTES.projects, ROUTES.ui, ROUTES.editor, ROUTES.media]);
+    expect(routes.every((route) => route.auth === 'required' && route.kind === 'exact')).toBe(true);
+  }, 120_000);
 });

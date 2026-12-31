@@ -1,7 +1,8 @@
 import { ERROR_CODES, fail, ok, toEnvelope } from './errors.js';
-import type { ErrorEnvelope, OkEnvelope } from '../shared/contracts.js';
+import type { ErrorEnvelope, OkEnvelope, ProjectInfo } from '../shared/contracts.js';
 import { GUIDE_TOPICS, GUIDES } from './guide.js';
 import type { HostContextLike, VideoEditorService } from './service.js';
+import type { VideoEditorEngine } from './editor.js';
 import { VIDEO_TOOL_NAMES } from '../shared/contracts.js';
 
 export interface ToolTextBlock {
@@ -34,6 +35,11 @@ const OUTPUT = {
 
 const NO_ARGS_PARAMETERS = { type: 'object', properties: {}, additionalProperties: false };
 
+const PROJECT_ID_PROPERTY = {
+  type: 'string',
+  description: 'id видео-проекта из video_state; по умолчанию последний активный',
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -47,34 +53,72 @@ function sessionIdOf(exec: ToolRunContext | undefined): string {
 function requireEnabled(service: VideoEditorService, host: HostContextLike, sessionId: string): ErrorEnvelope | null {
   if (sessionId === '') return fail(ERROR_CODES.NOT_FOUND, 'нет активной сессии агента');
   if (!service.isSessionEnabled(host, sessionId)) {
-    return fail(ERROR_CODES.FORBIDDEN, 'видеоредактор не включён для этого проекта; попросите пользователя выполнить /video_editor enable');
+    return fail(ERROR_CODES.FORBIDDEN, 'видеоредактор не включён для этого проекта; попросите пользователя выполнить /video_editor enable или включить проект в панели «Видео»');
   }
   return null;
 }
 
+type ToolContext = { readonly workspace: ProjectInfo; readonly sessionId: string } | { readonly denied: ErrorEnvelope };
+
+function toolContext(service: VideoEditorService, host: HostContextLike, exec: ToolRunContext | undefined): ToolContext {
+  const sessionId = sessionIdOf(exec);
+  const denied = requireEnabled(service, host, sessionId);
+  if (denied !== null) return { denied };
+  const state = service.projectState(host, sessionId);
+  if (state.project === null) return { denied: fail(ERROR_CODES.NOT_FOUND, 'сессия не привязана к проекту (workspace) DSH') };
+  return { workspace: state.project, sessionId };
+}
+
+function editorUnavailable(): ErrorEnvelope {
+  return fail(ERROR_CODES.INTERNAL, 'движок видеоредактора не инициализирован в плагине');
+}
+
 /** Builds the tool definitions without requiring a DSH context (used by tests). */
-export function createVideoTools(host: HostContextLike, service: VideoEditorService): VideoTool[] {
+export function createVideoTools(host: HostContextLike, service: VideoEditorService, editor?: VideoEditorEngine): VideoTool[] {
   const videoState: VideoTool = {
     name: 'video_state',
     description:
-      'Состояние видеоредактора в текущем проекте: включён ли он, путь проекта и последнее выделение пользователя из вкладки. ' +
-      'Вызывайте первым в задаче по видео.',
-    parameters: NO_ARGS_PARAMETERS,
+      'Состояние видеоредактора в текущем проекте: включён ли он, DSH-проект, список и активный видео-проект ' +
+      '(медиа, транскрипт, резы, настройки, последний рендер) и последнее выделение пользователя из вкладки. Вызывайте первым в задаче по видео.',
+    parameters: {
+      type: 'object',
+      properties: { projectId: PROJECT_ID_PROPERTY },
+      additionalProperties: false,
+    },
     output: OUTPUT,
-    async execute(_args, exec) {
+    async execute(args, exec) {
       try {
-        const sessionId = sessionIdOf(exec);
-        const denied = requireEnabled(service, host, sessionId);
-        if (denied !== null) return denied;
-        const state = service.projectState(host, sessionId);
-        const selection = service.lastSelection(sessionId);
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : undefined;
+        const selection = service.lastSelection(context.sessionId);
+        if (editor === undefined) {
+          return ok({
+            enabled: true,
+            project: context.workspace,
+            tools: [...VIDEO_TOOL_NAMES],
+            guideTopics: [...GUIDE_TOPICS],
+            selection,
+            projects: [],
+            activeProject: null,
+            editorAvailable: false,
+            note: 'Движок видеоредактора не инициализирован; доступны состояние, справка и выделение.',
+          });
+        }
+        const state = editor.editorState(context.workspace.workspaceId, projectId);
         return ok({
-          enabled: state.enabled,
-          project: state.project,
+          enabled: true,
+          project: context.workspace,
           tools: [...VIDEO_TOOL_NAMES],
           guideTopics: [...GUIDE_TOPICS],
           selection,
-          note: 'Этап 0 плагина: доступен каркас (состояние, гайд, выделение из вкладки). Монтажный пайплайн ещё не подключён.',
+          editorAvailable: true,
+          projects: state.projects,
+          activeProject: state.project,
+          note: state.project === null
+            ? 'В этом проекте DSH ещё нет импортированного видео. Вызовите video_import {path}.'
+            : 'Проект готов к монтажу. Если нужно распознать речь — video_transcribe, затем video_cut / video_style / video_render / video_frames.',
         });
       } catch (error) {
         return toEnvelope(error);
@@ -85,7 +129,7 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
   const videoGuide: VideoTool = {
     name: 'video_guide',
     description:
-      'Подробная инструкция по работе с видеоредактором. Загружайте по необходимости, начиная с темы overview.',
+      'Подробная инструкция по работе с видеоредактором. Загружайте по необходимости, начиная с темы overview, затем workflow; темы: ' + GUIDE_TOPICS.join(', ') + '.',
     parameters: {
       type: 'object',
       properties: {
@@ -100,9 +144,8 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
     output: OUTPUT,
     async execute(args, exec) {
       try {
-        const sessionId = sessionIdOf(exec);
-        const denied = requireEnabled(service, host, sessionId);
-        if (denied !== null) return denied;
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
         let topic = 'overview';
         if (isRecord(args) && args.topic !== undefined) {
           if (typeof args.topic !== 'string' || !Object.prototype.hasOwnProperty.call(GUIDES, args.topic)) {
@@ -120,19 +163,18 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
   const videoSelectionGet: VideoTool = {
     name: 'video_selection_get',
     description:
-      'Структурированное выделение, которое пользователь отправил агенту из вкладки «Видеоредактор» ' +
-      '(слова, диапазон времени, рез или кадр). Читает durable-историю сессии, поэтому работает и после перезагрузки плагина.',
+      'Структурированное выделение, которое пользователь отправил агенту из вкладки «Видео» ' +
+      '(диапазон времени, заметка и т.п.). Читает durable-историю сессии, поэтому работает и после перезагрузки плагина.',
     parameters: NO_ARGS_PARAMETERS,
     output: OUTPUT,
     async execute(_args, exec) {
       try {
-        const sessionId = sessionIdOf(exec);
-        const denied = requireEnabled(service, host, sessionId);
-        if (denied !== null) return denied;
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
         const agent = exec?.agent as { id?: string; session?: import('./selection.js').SelectionSessionLike | null } | undefined;
         const selection = await service.findSelection(agent);
         if (selection === null) {
-          return fail(ERROR_CODES.NOT_FOUND, 'выделение ещё не отправлялось: попросите пользователя нажать «Отправить выделение агенту» во вкладке «Видеоредактор»');
+          return fail(ERROR_CODES.NOT_FOUND, 'выделение ещё не отправлялось: попросите пользователя нажать «Отправить выделение агенту» во вкладке «Видео»');
         }
         return ok({ selection });
       } catch (error) {
@@ -141,5 +183,301 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
     },
   };
 
-  return [videoState, videoGuide, videoSelectionGet];
+  const videoImport: VideoTool = {
+    name: 'video_import',
+    description:
+      'Импортировать видеофайл в видеоредактор текущего проекта DSH. Файл не копируется и не изменяется. ' +
+      'Путь абсолютный или относительно корня проекта DSH. Создаёт новый видео-проект и делает его активным.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Путь к видеофайлу (mp4, mov, mkv, webm и др.)' },
+        title: { type: 'string', description: 'Название видео-проекта; по умолчанию имя файла без расширения' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const project = await editor.importVideo(context.workspace.workspaceId, context.workspace.path, a.path, a.title);
+        const state = editor.editorState(context.workspace.workspaceId, project.id);
+        return ok({
+          project: state.project,
+          projects: state.projects,
+          note: `Видео импортировано: ${project.media.duration.toFixed(1)} с, ${project.media.width}×${project.media.height}, ${project.media.hasAudio ? 'со звуком' : 'без звука'}. Следующий шаг — video_transcribe или video_transcript_import.`,
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  const videoTranscribe: VideoTool = {
+    name: 'video_transcribe',
+    description:
+      'Распознать речь в активном видео локальным GigaAM-v4 (модели из madvoice, ONNX Runtime). ' +
+      'Возвращает обновлённый проект с транскриптом (слова, таймкоды, реплики). Может занять несколько минут; дождитесь ответа.',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: PROJECT_ID_PROPERTY,
+        force: { type: 'boolean', description: 'Перезаписать существующий транскрипт; по умолчанию false' },
+      },
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : undefined;
+        const force = a.force === true;
+        const before = editor.getProject(context.workspace.workspaceId, projectId ?? null);
+        if (before === null) {
+          return fail(ERROR_CODES.NOT_FOUND, projectId ? `проект видео не найден: ${projectId}` : 'в этом проекте DSH ещё нет видео; импортируйте его через video_import');
+        }
+        const hadTranscript = before.transcript !== null;
+        const project = await editor.transcribe(context.workspace.workspaceId, before.id, { force });
+        const state = editor.editorState(context.workspace.workspaceId, project.id);
+        return ok({
+          project: state.project,
+          cached: hadTranscript && !force,
+          note: hadTranscript && !force
+            ? 'Транскрипт уже был готов и возвращён без повторного распознавания; передайте force:true для перезаписи.'
+            : 'Транскрипт готов. Проверьте transcript.cues и при необходимости примените video_cut {action:"suggest"} или добавьте резы вручную.',
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  const videoTranscriptImport: VideoTool = {
+    name: 'video_transcript_import',
+    description:
+      'Импортировать готовый транскрипт: .srt, .json (words [{w,s,e,p?}] или segments [{start,end,text}]) или .txt. ' +
+      'Путь абсолютный или относительно корня проекта DSH.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Путь к файлу транскрипта' },
+        projectId: PROJECT_ID_PROPERTY,
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : undefined;
+        const project = editor.importTranscript(context.workspace.workspaceId, context.workspace.path, projectId ?? null, a.path);
+        const state = editor.editorState(context.workspace.workspaceId, project.id);
+        return ok({
+          project: state.project,
+          note: 'Транскрипт импортирован; субтитры включены (burn), если были выключены.',
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  const videoCut: VideoTool = {
+    name: 'video_cut',
+    description:
+      'Управление резами (удаляемыми интервалами исходного видео, секунды). action=add {start,end,why?}; remove {index с 1}; ' +
+      'clear {}; suggest {silence?} — резы по длинным паузам транскрипта. Возвращает обновлённый проект, keepSegments и outputDuration.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['add', 'remove', 'clear', 'suggest'] },
+        projectId: PROJECT_ID_PROPERTY,
+        start: { type: 'number', description: 'Начало удаляемого интервала, секунды от начала исходника' },
+        end: { type: 'number', description: 'Конец удаляемого интервала (не включается), секунды' },
+        why: { type: 'string', description: 'Причина/комментарий к резу' },
+        index: { type: 'integer', description: 'Номер реза для remove, начиная с 1 (в порядке project.cuts)' },
+        silence: { type: 'number', description: 'Для suggest: минимальная длительность паузы в секундах (по умолчанию 0.6)' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
+        const ws = context.workspace.workspaceId;
+        let project;
+        if (a.action === 'add') project = editor.addCut(ws, projectId, a.start, a.end, a.why);
+        else if (a.action === 'remove') project = editor.removeCut(ws, projectId, a.index);
+        else if (a.action === 'clear') project = editor.clearCuts(ws, projectId);
+        else if (a.action === 'suggest') project = editor.suggestCuts(ws, projectId, a.silence);
+        else return fail(ERROR_CODES.INVALID_ARGUMENT, 'action: add | remove | clear | suggest');
+        const state = editor.editorState(ws, project.id);
+        return ok({
+          project: state.project,
+          cuts: project.cuts,
+          keepSegments: state.project?.keepSegments ?? [],
+          outputDuration: state.project?.outputDuration ?? 0,
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  const videoStyle: VideoTool = {
+    name: 'video_style',
+    description:
+      'Настройки видео-проекта: формат кадра (source/landscape/vertical/square), draft, режим субтитров (off/srt/burn) ' +
+      'и стиль субтитров (fontName, fontSize, marginV, outline, textColor, outlineColor, bold). Не рендерит.',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: PROJECT_ID_PROPERTY,
+        format: { type: 'string', enum: ['source', 'landscape', 'vertical', 'square'] },
+        draft: { type: 'boolean' },
+        subtitles: { type: 'string', enum: ['off', 'srt', 'burn'] },
+        fontName: { type: 'string', enum: ['Segoe UI', 'Arial', 'Verdana', 'Trebuchet MS', 'Georgia', 'Impact', 'Consolas'] },
+        fontSize: { type: 'integer', minimum: 24, maximum: 200 },
+        marginV: { type: 'integer', minimum: 0, maximum: 1600 },
+        outline: { type: 'integer', minimum: 0, maximum: 12 },
+        textColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
+        outlineColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
+        bold: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
+        const patch: Record<string, unknown> = {};
+        for (const key of ['format', 'draft', 'subtitles', 'fontName', 'fontSize', 'marginV', 'outline', 'textColor', 'outlineColor', 'bold']) {
+          if (a[key] !== undefined) patch[key] = a[key];
+        }
+        const project = editor.setSettings(context.workspace.workspaceId, projectId, patch);
+        const state = editor.editorState(context.workspace.workspaceId, project.id);
+        return ok({
+          project: state.project,
+          note: 'Настройки сохранены. Для применения изменений кадра и субтитров запустите video_render.',
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  const videoRender: VideoTool = {
+    name: 'video_render',
+    description:
+      'Отрендерить MP4 из активного видео-проекта через ffmpeg: применить резы, кадрирование формата, субтитры (off/srt/burn). ' +
+      'По умолчанию рендер черновой; draft:false (финальный) — только с явного согласия пользователя. Возвращает render и пути субтитров.',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: PROJECT_ID_PROPERTY,
+        format: { type: 'string', enum: ['source', 'landscape', 'vertical', 'square'] },
+        draft: { type: 'boolean', description: 'true — черновик (быстрее, половина размера); false — финальный рендер' },
+        subtitles: { type: 'string', enum: ['off', 'srt', 'burn'] },
+        output: { type: 'string', description: 'Необязательное имя/путь результата внутри каталога видео-проекта' },
+      },
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
+        const patch: Record<string, unknown> = {};
+        for (const key of ['format', 'draft', 'subtitles']) {
+          if (a[key] !== undefined) patch[key] = a[key];
+        }
+        const result = await editor.render(context.workspace.workspaceId, projectId, patch, a.output);
+        const state = editor.editorState(context.workspace.workspaceId, result.project.id);
+        return ok({
+          project: state.project,
+          render: result.render,
+          srtPath: result.srtPath,
+          assPath: result.assPath,
+          note: 'Рендер готов. Проверьте результат через video_frames {source:"output"} и сообщите пользователю путь и параметры; финальный рендер — только по явному согласию.',
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  const videoFrames: VideoTool = {
+    name: 'video_frames',
+    description:
+      'Извлечь PNG-кадры для проверки результата. source:"source" (по умолчанию) — исходник, source:"output" — последний рендер. ' +
+      'times — секунды в шкале выбранного файла; иначе count равномерных кадров (по умолчанию 4).',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: PROJECT_ID_PROPERTY,
+        times: { type: 'array', items: { type: 'number' }, minItems: 1, maxItems: 12, description: 'Моменты времени в секундах' },
+        count: { type: 'integer', minimum: 1, maximum: 12, description: 'Число равномерных кадров, если times не задан' },
+        source: { type: 'string', enum: ['source', 'output'], description: 'Откуда брать кадры; output — последний рендер' },
+      },
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
+        const result = await editor.extractFrames(context.workspace.workspaceId, projectId, {
+          times: a.times,
+          count: a.count,
+          source: a.source,
+        });
+        return ok({
+          file: result.file,
+          frames: result.frames,
+          note: 'Откройте PNG-кадры и проверьте кадрирование, субтитры и стыки; при необходимости поправьте резы/стиль и отрендерите снова.',
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  return [
+    videoState,
+    videoGuide,
+    videoSelectionGet,
+    videoImport,
+    videoTranscribe,
+    videoTranscriptImport,
+    videoCut,
+    videoStyle,
+    videoRender,
+    videoFrames,
+  ];
 }

@@ -1,14 +1,18 @@
 /**
  * Client half of the Video Editor plugin (`@madteacher/dsh-video-editor`).
  *
- * Phase 0 scaffold. What it proves in the live DSH Web UI:
+ * What the live DSH Web UI does:
+ *  - the global "Видео" sidebar panel enables the per-workspace editor;
  *  - a tab in `conversation.view` next to Chat/Trajectory, registered
  *    dynamically only while the active session's project (DSH workspace) is
  *    enabled in the Host registry;
  *  - same-origin authenticated HTTP calls to the Host plugin routes;
- *  - the selection bridge: "Отправить выделение агенту" injects a structured
- *    selection into the agent context (without waking an idle agent), and the
- *    agent reads it with `video_selection_get`.
+ *  - the editing tab: source/render preview (fetched as a Blob so seeking
+ *    works under dsh-app://), source timeline, transcript cues, marks/cuts,
+ *    keep-only, render settings, refresh/import/transcribe;
+ *  - the selection bridge: "Отправить агенту" injects the selected time range
+ *    into the agent context without waking an idle agent; the agent reads it
+ *    with `video_selection_get`.
  *
  * The module is bundled by `scripts/build.mjs` into one lazy-CJS factory
  * understood by the DSH client loader; React comes from the loader's module
@@ -25,6 +29,7 @@ const PANEL_ORDER = 20;
 const PROBE_ID = 'video-editor-probe';
 const PROJECTS_URL = '/video-editor/projects';
 const UI_URL = '/video-editor/ui';
+const EDITOR_URL = '/video-editor/editor';
 
 type Dict = Record<string, string>;
 
@@ -32,7 +37,7 @@ const DICT: { ru: Dict; en: Dict } = {
   ru: {
     tab: 'Видео',
     title: 'Видеоредактор',
-    subtitle: 'Агент монтирует видео по задачам в чате; вкладка нужна для проверки и точечных ручных действий.',
+    subtitle: 'Агент импортирует и монтирует видео в чате; вкладка — для проверки, выделения диапазона, резов и рендера.',
     enabledBadge: 'Включён для проекта',
     aboutTitle: 'Что уже работает',
     aboutBody: 'Каркас плагина подключён к чату: вкладка появляется только в этом проекте, а у агента есть инструменты видеоредактора.',
@@ -82,12 +87,100 @@ const DICT: { ru: Dict; en: Dict } = {
     panelConnectedEmpty: 'Пока ни один проект не подключён.',
     panelSessions: 'Сессий в проекте',
     panelCommandHint: 'В чате проекта по-прежнему работают команды /video_editor enable, disable и status.',
-    panelFootnote: 'Сейчас доступен каркас этапа 0: вкладка, инструменты состояния и передача выделения. Монтажный пайплайн появится следующими этапами.',
+    panelFootnote: 'Локальный пайплайн: импорт, транскрипция GigaAM, резка, субтитры, кадрирование и рендер через ffmpeg. Данные остаются на этой машине.',
+    viewSubtitle: 'Агент импортирует и монтирует видео в чате; здесь — предпросмотр, выделение диапазона, резы, транскрипт и рендер.',
+    refresh: 'Обновить',
+    refreshDone: 'Состояние проекта обновлено.',
+    refreshFailed: 'Не удалось обновить проект',
+    loadingEditor: 'Загружаю проект видео…',
+    loadErrorTitle: 'Не удалось загрузить проект видео',
+    retry: 'Повторить',
+    noVideoTitle: 'Видео в этом проекте ещё не импортировано',
+    noVideoBody: 'Напишите агенту в чате: «Импортируй видео <путь к файлу>». После импорта здесь появятся предпросмотр, транскрипт и монтажные инструменты.',
+    importLabel: 'Путь к видеофайлу на этой машине',
+    importPlaceholder: 'C:\\...\\video.mp4 или путь относительно корня проекта',
+    importAction: 'Импортировать',
+    importing: 'Импортирую…',
+    importEmpty: 'Укажите путь к видеофайлу.',
+    importFailed: 'Не удалось импортировать видео',
+    importDone: 'Видео импортировано.',
+    projectLabel: 'Видео-проект',
+    sourcePath: 'Исходный файл',
+    withAudio: 'со звуком',
+    noAudio: 'без звука',
+    previewTitle: 'Предпросмотр',
+    viewSource: 'Исходник',
+    viewOutput: 'Рендер',
+    outputUnavailable: 'Рендер ещё не создан',
+    sourceTimelineHint: 'Курсор задаёт время исходного видео: отметьте начало и конец диапазона для резки или отправки агенту.',
+    outputTimelineHint: 'Показан результат рендера: его таймлайн отличается от исходного. Для выделения и резки переключитесь на «Исходник».',
+    videoError: 'Браузер не смог воспроизвести этот файл. Формат может не поддерживаться предпросмотром, но рендер через ffmpeg работает.',
+    editTitle: 'Выделение и резка',
+    markIn: 'Начало',
+    markOut: 'Конец',
+    rangeLabel: 'Диапазон',
+    noMarks: 'не выбран',
+    cutRange: 'Вырезать диапазон',
+    keepOnly: 'Оставить только его',
+    keepOnlyFull: 'Диапазон совпадает со всем видео — резы не нужны.',
+    sendSelectionRange: 'Отправить агенту',
+    clearMarks: 'Сбросить',
+    marksInvalid: 'Начало должно быть раньше конца.',
+    cutAdded: 'Диапазон добавлен в резы.',
+    cutKept: 'Добавлены резы до и после диапазона: в монтаже останется только выбранный фрагмент.',
+    cutFailed: 'Не удалось изменить резы',
+    suggestCuts: 'Предложить по паузам',
+    suggestDone: 'Резы по паузам добавлены — проверьте список.',
+    suggestNone: 'Новых длинных пауз не найдено.',
+    cutRemoved: 'Рез убран.',
+    cutsCleared: 'Все резы очищены.',
+    cutsLabel: 'Резы (удаляются из видео)',
+    noCuts: 'Рез нет — в рендер попадёт всё видео.',
+    clearCuts: 'Очистить резы',
+    removeCut: 'Убрать рез',
+    keepSummary: 'Останется фрагментов',
+    transcriptTitle: 'Транскрипт',
+    transcriptEmpty: 'Транскрипта ещё нет. Попросите агента: «Распознай речь в видео» — он запустит GigaAM локально.',
+    transcribe: 'Распознать речь (GigaAM)',
+    transcribing: 'Распознаю речь…',
+    transcribeDone: 'Транскрипт готов.',
+    transcribeFailed: 'Не удалось распознать речь',
+    loadingPreview: 'Загружаю предпросмотр…',
+    retryPreview: 'Повторить',
+    timelineLabel: 'Таймлайн исходника: нажмите, чтобы перейти к моменту',
+    wordsCount: 'слов',
+    transcriptClickHint: 'Нажмите на реплику, чтобы перейти к этому моменту в исходнике.',
+    fullText: 'Весь текст',
+    renderTitle: 'Рендер',
+    formatLabel: 'Формат',
+    formatSource: 'Как в исходнике',
+    formatLandscape: 'Горизонтальный 16:9',
+    formatVertical: 'Вертикальный 9:16 (рилс)',
+    formatSquare: 'Квадратный 1:1',
+    draftLabel: 'Черновик (быстрее, половина размера)',
+    subtitlesLabel: 'Субтитры',
+    subsOff: 'Без субтитров',
+    subsSrt: 'Отдельный SRT',
+    subsBurn: 'Вшить в видео',
+    burnNeedTranscript: 'Для вшитых субтитров нужен транскрипт.',
+    renderDraft: 'Рендерить черновик',
+    renderFinal: 'Рендерить финально',
+    rendering: 'Рендерю…',
+    renderFailed: 'Не удалось отрендерить',
+    renderDone: 'Рендер готов',
+    lastRenderTitle: 'Последний рендер',
+    noRender: 'Рендер ещё не создан.',
+    openOutput: 'Показать результат',
+    finalBadge: 'финал',
+    draftBadge: 'черновик',
+    styleInfo: 'Стиль субтитров',
+    styleDefault: 'по умолчанию',
+    working: 'Выполняю…',
   },
   en: {
     tab: 'Video',
     title: 'Video editor',
-    subtitle: 'The agent edits video from chat tasks; this tab is for review and occasional manual actions.',
+    subtitle: 'The agent imports and edits video from chat; this tab is for preview, range selection, cuts and rendering.',
     enabledBadge: 'Enabled for this project',
     aboutTitle: 'What works now',
     aboutBody: 'The plugin scaffold is wired into chat: the tab appears only in this project, and the agent has the video editor tools.',
@@ -137,7 +230,95 @@ const DICT: { ru: Dict; en: Dict } = {
     panelConnectedEmpty: 'No project is connected yet.',
     panelSessions: 'Sessions in project',
     panelCommandHint: 'The /video_editor enable, disable and status commands still work in the project chat.',
-    panelFootnote: 'Stage 0 scaffold is active: the tab, state tools and selection bridge. The editing pipeline arrives in the next stages.',
+    panelFootnote: 'Local pipeline: import, GigaAM transcription, cuts, subtitles, framing and ffmpeg rendering. Data stays on this machine.',
+    viewSubtitle: 'The agent imports and edits video in chat; preview, range selection, cuts, transcript and rendering live here.',
+    refresh: 'Refresh',
+    refreshDone: 'Project state refreshed.',
+    refreshFailed: 'Could not refresh the project',
+    loadingEditor: 'Loading the video project…',
+    loadErrorTitle: 'Could not load the video project',
+    retry: 'Retry',
+    noVideoTitle: 'No video has been imported into this project yet',
+    noVideoBody: 'Tell the agent in chat: “Import the video <file path>”. Preview, transcript and editing tools will appear here after import.',
+    importLabel: 'Path to a video file on this machine',
+    importPlaceholder: 'C:\\...\\video.mp4 or a path relative to the project root',
+    importAction: 'Import',
+    importing: 'Importing…',
+    importEmpty: 'Enter a path to a video file.',
+    importFailed: 'Could not import the video',
+    importDone: 'Video imported.',
+    projectLabel: 'Video project',
+    sourcePath: 'Source file',
+    withAudio: 'with audio',
+    noAudio: 'no audio',
+    previewTitle: 'Preview',
+    viewSource: 'Source',
+    viewOutput: 'Render',
+    outputUnavailable: 'No render yet',
+    sourceTimelineHint: 'The cursor follows the source timeline: mark the start and end of a range to cut it or send it to the agent.',
+    outputTimelineHint: 'The rendered result is shown: its timeline differs from the source. Switch to Source to select or cut ranges.',
+    videoError: 'The browser could not play this file. Preview may not support the format, while ffmpeg rendering still works.',
+    editTitle: 'Selection and cuts',
+    markIn: 'Start',
+    markOut: 'End',
+    rangeLabel: 'Range',
+    noMarks: 'not selected',
+    cutRange: 'Cut range',
+    keepOnly: 'Keep only it',
+    keepOnlyFull: 'The range is the whole video — no cuts are needed.',
+    sendSelectionRange: 'Send to agent',
+    clearMarks: 'Reset',
+    marksInvalid: 'The start must be earlier than the end.',
+    cutAdded: 'Range added to cuts.',
+    cutKept: 'Cuts before and after the range added: only the selected fragment will remain.',
+    cutFailed: 'Could not change cuts',
+    suggestCuts: 'Suggest from pauses',
+    suggestDone: 'Pause-based cuts added — review the list.',
+    suggestNone: 'No new long pauses found.',
+    cutRemoved: 'Cut removed.',
+    cutsCleared: 'All cuts cleared.',
+    cutsLabel: 'Cuts (removed from the video)',
+    noCuts: 'No cuts — the whole video will be rendered.',
+    clearCuts: 'Clear cuts',
+    removeCut: 'Remove cut',
+    keepSummary: 'Fragments remaining',
+    transcriptTitle: 'Transcript',
+    transcriptEmpty: 'No transcript yet. Ask the agent: “Transcribe the speech in the video” — it runs GigaAM locally.',
+    transcribe: 'Transcribe speech (GigaAM)',
+    transcribing: 'Transcribing…',
+    transcribeDone: 'Transcript is ready.',
+    transcribeFailed: 'Could not transcribe the speech',
+    loadingPreview: 'Loading preview…',
+    retryPreview: 'Retry',
+    timelineLabel: 'Source timeline: click to seek',
+    wordsCount: 'words',
+    transcriptClickHint: 'Click a cue to jump to that moment in the source.',
+    fullText: 'Full text',
+    renderTitle: 'Render',
+    formatLabel: 'Format',
+    formatSource: 'Same as source',
+    formatLandscape: 'Landscape 16:9',
+    formatVertical: 'Vertical 9:16 (reel)',
+    formatSquare: 'Square 1:1',
+    draftLabel: 'Draft (faster, half size)',
+    subtitlesLabel: 'Subtitles',
+    subsOff: 'No subtitles',
+    subsSrt: 'Separate SRT',
+    subsBurn: 'Burn into video',
+    burnNeedTranscript: 'Burned subtitles need a transcript.',
+    renderDraft: 'Render draft',
+    renderFinal: 'Render final',
+    rendering: 'Rendering…',
+    renderFailed: 'Could not render',
+    renderDone: 'Render is ready',
+    lastRenderTitle: 'Latest render',
+    noRender: 'No render yet.',
+    openOutput: 'Show result',
+    finalBadge: 'final',
+    draftBadge: 'draft',
+    styleInfo: 'Subtitle style',
+    styleDefault: 'default',
+    working: 'Working…',
   },
 };
 
@@ -195,6 +376,110 @@ interface ProjectsState {
   readonly error: string;
 }
 
+interface EditorCue {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+interface EditorMedia {
+  readonly duration: number;
+  readonly width: number;
+  readonly height: number;
+  readonly fps: number;
+  readonly hasAudio: boolean;
+  readonly videoCodec: string;
+  readonly audioCodec: string | null;
+  readonly size: number;
+}
+
+interface EditorCut {
+  readonly id: string;
+  readonly start: number;
+  readonly end: number;
+  readonly why: string;
+}
+
+interface EditorKeepSegment {
+  readonly start: number;
+  readonly end: number;
+}
+
+interface EditorSubtitleStyle {
+  readonly fontName: string;
+  readonly fontSize: number;
+  readonly marginV: number;
+  readonly outline: number;
+  readonly textColor: string;
+  readonly outlineColor: string;
+  readonly bold: boolean;
+}
+
+interface EditorSettings {
+  readonly format: 'source' | 'landscape' | 'vertical' | 'square';
+  readonly draft: boolean;
+  readonly subtitles: 'off' | 'burn' | 'srt';
+}
+
+interface EditorRender {
+  readonly id: string;
+  readonly absolutePath: string;
+  readonly relativePath: string;
+  readonly createdAt: string;
+  readonly format: string;
+  readonly draft: boolean;
+  readonly subtitles: string;
+  readonly width: number;
+  readonly height: number;
+  readonly duration: number;
+  readonly size: number;
+  readonly cuts: number;
+}
+
+interface EditorProject {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly title: string;
+  readonly sourcePath: string;
+  readonly media: EditorMedia;
+  readonly transcript: {
+    readonly lang: string;
+    readonly source: string;
+    readonly createdAt: string;
+    readonly wordsCount: number;
+    readonly text: string;
+    readonly cues: readonly EditorCue[];
+  } | null;
+  readonly cuts: readonly EditorCut[];
+  readonly style: EditorSubtitleStyle | null;
+  readonly settings: EditorSettings;
+  readonly lastRender: EditorRender | null;
+  readonly keepSegments: readonly EditorKeepSegment[];
+  readonly outputDuration: number;
+}
+
+interface EditorSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly duration: number;
+  readonly updatedAt: string;
+  readonly hasTranscript: boolean;
+  readonly cuts: number;
+  readonly lastRender: EditorRender | null;
+}
+
+interface EditorState {
+  readonly workspaceId: string;
+  readonly activeProjectId: string | null;
+  readonly projects: readonly EditorSummary[];
+  readonly project: EditorProject | null;
+}
+
+interface EditorEnvelope extends UiEnvelope {
+  readonly editor?: EditorState;
+  readonly render?: EditorRender;
+}
+
 interface Bridge {
   setView(component: React.ComponentType<Record<string, unknown>>): void;
   start(): void;
@@ -205,6 +490,8 @@ interface Bridge {
   disableProject(sessionId: string): Promise<UiEnvelope>;
   enableWorkspace(workspaceId: string): Promise<UiEnvelope>;
   disableWorkspace(workspaceId: string): Promise<UiEnvelope>;
+  getEditor(workspaceId: string, projectId: string): Promise<EditorEnvelope>;
+  editorCommand(workspaceId: string, projectId: string, command: string, args: Record<string, unknown>): Promise<EditorEnvelope>;
   subscribe(listener: () => void): () => void;
   getProjectState(): ProjectsState;
   refreshProjects(): Promise<void>;
@@ -349,6 +636,24 @@ function createBridge(slots: SlotsLike, t: (key: string) => string): Bridge {
     return { ok: false, error: { message: `HTTP ${response.status}` } };
   };
 
+  const getEditor = async (workspaceId: string, projectId: string): Promise<EditorEnvelope> => {
+    const query = new URLSearchParams({ workspaceId });
+    if (projectId !== '') query.set('projectId', projectId);
+    const response = await fetch(`${EDITOR_URL}?${query.toString()}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    });
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    if (typeof body === 'object' && body !== null) return body as EditorEnvelope;
+    return { ok: false, error: { message: `HTTP ${response.status}` } };
+  };
+
   return {
     setView(component) {
       viewComponent = component;
@@ -418,6 +723,12 @@ function createBridge(slots: SlotsLike, t: (key: string) => string): Bridge {
       const envelope = await postUi({ command: 'workspace_disable', workspaceId });
       await refreshProjects();
       return envelope;
+    },
+    async getEditor(workspaceId, projectId) {
+      return getEditor(workspaceId, projectId);
+    },
+    async editorCommand(workspaceId, projectId, command, args) {
+      return (await postUi({ command, workspaceId, ...(projectId !== '' ? { projectId } : {}), args })) as EditorEnvelope;
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -914,7 +1225,109 @@ const CSS = `
 .dsh-ve-conn-row:first-child { border-top: 0; padding-top: 4px; }
 .dsh-ve-conn-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .dsh-ve-footnote { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-editor { max-width: 1180px; }
+.dsh-ve-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dsh-ve-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dsh-ve-toolbar-project { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 320px; }
+.dsh-ve-toolbar-label { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dsh-ve-project-title { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.dsh-ve-toolbar-select { width: auto; min-width: 240px; max-width: 100%; height: 34px; font-size: 13px; }
+.dsh-ve-source-line { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: -6px; }
+.dsh-ve-source-line .dsh-ve-mono { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-ve-editor-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.dsh-ve-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (max-width: 980px) { .dsh-ve-editor-grid { grid-template-columns: minmax(0, 1fr); } }
+.dsh-ve-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.dsh-ve-card-head h3 { margin: 0; }
+.dsh-ve-card h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-seg { display: inline-flex; padding: 2px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); gap: 2px; }
+.dsh-ve-seg-btn { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-family: inherit; font-size: 12.5px; font-weight: 550; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+.dsh-ve-seg-btn-active { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 0 0 1px var(--dsw-alias-border-l2); }
+.dsh-ve-seg-btn:disabled { opacity: 0.45; cursor: default; }
+.dsh-ve-seg-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dsh-ve-video-wrap { position: relative; border-radius: 10px; overflow: hidden; background: #000; border: 1px solid var(--dsw-alias-border-l1); display: flex; align-items: center; justify-content: center; min-height: 180px; }
+.dsh-ve-video-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 13px; pointer-events: none; }
+.dsh-ve-row-message { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.dsh-ve-video { display: block; width: 100%; max-height: min(56vh, 520px); background: #000; }
+.dsh-ve-time-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 12.5px; color: var(--dsw-alias-label-primary); flex-wrap: wrap; }
+.dsh-ve-meta { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-ve-timeline { position: relative; display: block; width: 100%; height: 26px; margin: 8px 0 4px; padding: 0; border-radius: 6px; overflow: hidden; background: rgba(127, 127, 127, 0.25); border: 1px solid var(--dsw-alias-border-l1); cursor: pointer; }
+.dsh-ve-timeline:disabled { cursor: default; opacity: 0.85; }
+.dsh-ve-timeline-keep { position: absolute; top: 0; bottom: 0; background: var(--dsw-alias-brand-primary, #4f8cff); opacity: 0.75; pointer-events: none; }
+.dsh-ve-timeline-cut { position: absolute; top: 0; bottom: 0; background: #d9534f; opacity: 0.9; pointer-events: none; }
+.dsh-ve-timeline-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); pointer-events: none; z-index: 2; }
+.dsh-ve-timeline-scale { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dsh-ve-marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.dsh-ve-mark { padding: 8px 10px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); display: flex; flex-direction: column; gap: 2px; }
+.dsh-ve-mark-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-mark-value { font-size: 14px; font-weight: 600; }
+.dsh-ve-mark-range { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dsh-ve-hint-error { color: var(--dsw-alias-state-error-primary); margin: 4px 0 0; font-size: 12.5px; }
+.dsh-ve-cuts-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.dsh-ve-cuts-head h4 { margin: 0; }
+.dsh-ve-cut-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.dsh-ve-cut-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); font-size: 12.5px; }
+.dsh-ve-cut-row .dsh-ve-cut-why { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-ve-icon-btn { appearance: none; cursor: pointer; width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 15px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.dsh-ve-icon-btn:hover:not(:disabled) { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+.dsh-ve-icon-btn:disabled { opacity: 0.5; cursor: default; }
+.dsh-ve-icon-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dsh-ve-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.dsh-ve-chip { font-size: 11.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+.dsh-ve-check { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 10px; font-size: 13px; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.dsh-ve-check input { margin-top: 2px; accent-color: var(--dsw-alias-brand-primary); }
+.dsh-ve-field-compact { margin-top: 8px; margin-bottom: 10px; gap: 4px; }
+.dsh-ve-select-compact { height: 34px; font-size: 13px; }
+.dsh-ve-render-info { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.dsh-ve-render-path { font-size: 11.5px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; word-break: break-all; margin: 2px 0 6px; }
+.dsh-ve-cues { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-height: 360px; overflow: auto; border-top: 1px solid var(--dsw-alias-border-l1); border-bottom: 1px solid var(--dsw-alias-border-l1); padding: 4px 0; }
+.dsh-ve-cue { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: 13px; line-height: 1.45; text-align: left; display: grid; grid-template-columns: 58px 1fr; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.dsh-ve-cue:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-ve-cue:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.dsh-ve-cue-time { color: var(--dsw-alias-label-secondary); font-size: 11.5px; padding-top: 1px; }
+.dsh-ve-cue-text { white-space: pre-line; overflow-wrap: anywhere; }
+.dsh-ve-details { margin-top: 8px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-details summary { cursor: pointer; }
+.dsh-ve-details p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-primary); }
+.dsh-ve-render-done { margin: 0; color: var(--dsw-alias-state-success-primary); font-size: 12.5px; }
+.dsh-ve-btn-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 `;
+
+function formatClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00.0';
+  const total = Math.max(0, seconds);
+  if (total >= 3600) {
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total - h * 3600) / 60);
+    const s = Math.floor(total - h * 3600 - m * 60);
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  const m = Math.floor(total / 60);
+  const s = total - m * 60;
+  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function isEditorState(value: unknown): value is EditorState {
+  return typeof value === 'object' && value !== null && Array.isArray((value as { projects?: unknown }).projects);
+}
+
+function effectiveStyle(project: EditorProject): EditorSubtitleStyle {
+  if (project.style !== null) return project.style;
+  if (project.settings.format === 'vertical') {
+    return { fontName: 'Segoe UI', fontSize: 84, marginV: 420, outline: 3, textColor: '#FFFFFF', outlineColor: '#000000', bold: true };
+  }
+  if (project.settings.format === 'square') {
+    return { fontName: 'Segoe UI', fontSize: 64, marginV: 140, outline: 3, textColor: '#FFFFFF', outlineColor: '#000000', bold: true };
+  }
+  return { fontName: 'Segoe UI', fontSize: 58, marginV: 70, outline: 3, textColor: '#FFFFFF', outlineColor: '#000000', bold: true };
+}
 
 function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentType<Record<string, unknown>> {
   return function VideoEditorView(props: Record<string, unknown>): React.ReactElement {
@@ -930,116 +1343,960 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
             if (!Array.isArray(items)) return '';
             for (const item of items) {
               if (item !== null && typeof item === 'object' && Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId)) {
-                return `${typeof item.title === 'string' ? item.title : ''}\u0000${typeof item.path === 'string' ? item.path : ''}`;
+                const workspaceId = typeof item.workspaceId === 'string' ? item.workspaceId : '';
+                return `${workspaceId}\u0000${typeof item.title === 'string' ? item.title : ''}\u0000${typeof item.path === 'string' ? item.path : ''}`;
               }
             }
             return '';
           })
         : '';
     const parts = typeof packed === 'string' && packed !== '' ? packed.split('\u0000') : [];
-    const title = parts.length === 2 ? parts[0] : '';
-    const path = parts.length === 2 ? parts[1] : '';
+    const workspaceId = parts.length === 3 ? parts[0] : '';
 
-    const [busy, setBusy] = React.useState(false);
-    const [notice, setNotice] = React.useState('');
-    const [tone, setTone] = React.useState<'ok' | 'error' | 'info'>('info');
+    const [editor, setEditor] = React.useState<EditorState | null>(null);
+    const [loadStatus, setLoadStatus] = React.useState<'loading' | 'ready' | 'error'>('loading');
+    const [loadError, setLoadError] = React.useState('');
+    const [projectId, setProjectId] = React.useState('');
+    const [busy, setBusy] = React.useState<string | null>(null);
+    const [notice, setNotice] = React.useState<{ tone: 'ok' | 'info' | 'error'; text: string } | null>(null);
+    const [viewSource, setViewSource] = React.useState<'source' | 'output'>('source');
+    const [videoKey, setVideoKey] = React.useState(0);
+    const [videoError, setVideoError] = React.useState(false);
+    const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+    const [previewLoading, setPreviewLoading] = React.useState(false);
+    const [previewAttempt, setPreviewAttempt] = React.useState(0);
+    const [currentTime, setCurrentTime] = React.useState(0);
+    const [markIn, setMarkIn] = React.useState<number | null>(null);
+    const [markOut, setMarkOut] = React.useState<number | null>(null);
+    const [format, setFormat] = React.useState<EditorSettings['format']>('source');
+    const [draft, setDraft] = React.useState(true);
+    const [subtitles, setSubtitles] = React.useState<EditorSettings['subtitles']>('off');
+    const [importPath, setImportPath] = React.useState('');
+    const videoRef = React.useRef<HTMLVideoElement | null>(null);
+    const loadSeqRef = React.useRef(0);
+    const pendingSeekRef = React.useRef<number | null>(null);
+    const previousProjectIdRef = React.useRef('');
 
-    const sendSelection = async (): Promise<void> => {
-      if (busy || sessionId === '') return;
-      setBusy(true);
-      setNotice('');
-      try {
-        const envelope = await bridge.sendSelection(sessionId, {
-          kind: 'demo',
-          timeRange: { from: 12.5, to: 18, unit: 'seconds' },
-          note: 'Тестовое выделение из вкладки «Видеоредактор»',
-        });
-        if (envelope.ok === true) {
-          setTone('ok');
-          setNotice(t('selectionSent'));
-        } else {
-          setTone('error');
-          setNotice(`${t('selectionFailed')}: ${envelope.error?.message ?? t('unknownError')}`);
+    const applyEditorState = React.useCallback((next: EditorState, successText?: string): void => {
+      const nextId = next.activeProjectId ?? '';
+      const changed = nextId !== previousProjectIdRef.current;
+      previousProjectIdRef.current = nextId;
+      setEditor(next);
+      setProjectId(nextId);
+      setLoadStatus('ready');
+      setLoadError('');
+      if (changed) {
+        setViewSource('source');
+        setMarkIn(null);
+        setMarkOut(null);
+        setVideoError(false);
+        setCurrentTime(0);
+        pendingSeekRef.current = null;
+        setVideoKey((value) => value + 1);
+      }
+      if (successText !== undefined) setNotice({ tone: 'ok', text: successText });
+    }, []);
+
+    const load = React.useCallback(
+      async (
+        requestedId: string,
+        options: { silent?: boolean; noticeOnSuccess?: string } = {},
+      ): Promise<void> => {
+        if (workspaceId === '') {
+          setLoadStatus('ready');
+          return;
         }
+        const seq = ++loadSeqRef.current;
+        if (options.silent !== true) setLoadStatus('loading');
+        try {
+          const envelope = await bridge.getEditor(workspaceId, requestedId);
+          if (seq !== loadSeqRef.current) return;
+          if (envelope.ok !== true || !isEditorState(envelope.editor)) {
+            const detail = envelope.error?.message ?? t('unknownError');
+            if (options.silent === true) {
+              setNotice({ tone: 'error', text: `${t('refreshFailed')}: ${detail}` });
+              return;
+            }
+            setLoadStatus('error');
+            setLoadError(detail);
+            return;
+          }
+          if (options.silent === true) {
+            applyEditorState(envelope.editor, options.noticeOnSuccess ?? t('refreshDone'));
+          } else {
+            applyEditorState(envelope.editor);
+          }
+        } catch (error) {
+          if (seq !== loadSeqRef.current) return;
+          const detail = error instanceof Error ? error.message : String(error);
+          if (options.silent === true) {
+            setNotice({ tone: 'error', text: `${t('refreshFailed')}: ${detail}` });
+            return;
+          }
+          setLoadStatus('error');
+          setLoadError(detail);
+        }
+      },
+      [applyEditorState, bridge, t, workspaceId],
+    );
+
+    React.useEffect(() => {
+      loadSeqRef.current += 1;
+      previousProjectIdRef.current = '';
+      setEditor(null);
+      setProjectId('');
+      setNotice(null);
+      setLoadError('');
+      setLoadStatus('loading');
+      setMarkIn(null);
+      setMarkOut(null);
+      setViewSource('source');
+      setCurrentTime(0);
+      setVideoError(false);
+      pendingSeekRef.current = null;
+      if (workspaceId !== '') void load('');
+      else setLoadStatus('ready');
+    }, [workspaceId, load]);
+
+    const project = editor?.project ?? null;
+    const serverSettings = project?.settings;
+    React.useEffect(() => {
+      if (serverSettings === undefined) return;
+      setFormat(serverSettings.format);
+      setDraft(serverSettings.draft);
+      setSubtitles(serverSettings.subtitles);
+    }, [project?.id, serverSettings?.format, serverSettings?.draft, serverSettings?.subtitles]);
+
+    const applyEnvelope = React.useCallback(
+      (envelope: EditorEnvelope, successText?: string, errorPrefix?: string): boolean => {
+        if (envelope.ok === true && isEditorState(envelope.editor)) {
+          applyEditorState(envelope.editor, successText);
+          return true;
+        }
+        const detail = envelope.error?.message ?? t('unknownError');
+        setNotice({ tone: 'error', text: errorPrefix !== undefined ? `${errorPrefix}: ${detail}` : detail });
+        return false;
+      },
+      [applyEditorState, t],
+    );
+
+    const runCommand = async (
+      command: string,
+      args: Record<string, unknown>,
+      successText: string,
+      errorPrefix: string,
+      afterSuccess?: (envelope: EditorEnvelope) => void,
+    ): Promise<void> => {
+      if (busy !== null || workspaceId === '') return;
+      setBusy(command);
+      setNotice(null);
+      try {
+        const envelope = await bridge.editorCommand(workspaceId, projectId, command, args);
+        if (applyEnvelope(envelope, successText, errorPrefix)) afterSuccess?.(envelope);
       } catch (error) {
-        setTone('error');
-        setNotice(`${t('selectionFailed')}: ${error instanceof Error ? error.message : String(error)}`);
+        setNotice({ tone: 'error', text: `${errorPrefix}: ${error instanceof Error ? error.message : String(error)}` });
       } finally {
-        setBusy(false);
+        setBusy(null);
       }
     };
 
     const disableProject = async (): Promise<void> => {
-      if (busy || sessionId === '') return;
-      setBusy(true);
-      setNotice('');
+      if (busy !== null || sessionId === '') return;
+      setBusy('disable');
+      setNotice(null);
       try {
         const envelope = await bridge.disableProject(sessionId);
         if (envelope.ok === true) {
-          setTone('info');
-          setNotice(t('disabledNotice'));
+          setNotice({ tone: 'info', text: t('disabledNotice') });
         } else {
-          setTone('error');
-          setNotice(`${t('disableFailed')}: ${envelope.error?.message ?? t('unknownError')}`);
-          setBusy(false);
+          setNotice({ tone: 'error', text: `${t('disableFailed')}: ${envelope.error?.message ?? t('unknownError')}` });
         }
       } catch (error) {
-        setTone('error');
-        setNotice(`${t('disableFailed')}: ${error instanceof Error ? error.message : String(error)}`);
-        setBusy(false);
+        setNotice({ tone: 'error', text: `${t('disableFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
       }
     };
+
+    const effView: 'source' | 'output' = viewSource === 'output' && project?.lastRender !== null && project?.lastRender !== undefined ? 'output' : 'source';
+    const mediaUrl = project !== null
+      ? `/video-editor/media?workspaceId=${encodeURIComponent(workspaceId)}&projectId=${encodeURIComponent(project.id)}&kind=${effView}&v=${encodeURIComponent(effView === 'output' ? project.lastRender?.id ?? 'none' : 'source')}`
+      : '';
+    const effectiveDuration = effView === 'output' && project?.lastRender !== null && project?.lastRender !== undefined
+      ? project.lastRender.duration
+      : (project?.media.duration ?? 0);
+    const rangeValid = markIn !== null && markOut !== null && markOut > markIn;
+    const canEdit = effView === 'source' && busy === null && project !== null;
+    const effectiveSubtitleStyle = project !== null ? effectiveStyle(project) : null;
+
+    // DSH Desktop serves the app over dsh-app://, where a directly linked MP4
+    // reports an empty seekable range. Buffer the selected local media into a
+    // Blob URL so native controls, cue seeking and range marks work reliably.
+    React.useEffect(() => {
+      let cancelled = false;
+      let objectUrl: string | null = null;
+      setPreviewUrl(null);
+      setVideoError(false);
+      setPreviewLoading(mediaUrl !== '');
+      if (mediaUrl === '') return;
+      void (async () => {
+        try {
+          const response = await fetch(mediaUrl, {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: { accept: 'video/mp4,video/*;q=0.9,*/*;q=0.1' },
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const blob = await response.blob();
+          if (cancelled) return;
+          objectUrl = URL.createObjectURL(blob);
+          setPreviewUrl(objectUrl);
+          setPreviewLoading(false);
+        } catch {
+          if (cancelled) return;
+          setPreviewLoading(false);
+          setVideoError(true);
+        }
+      })();
+      return () => {
+        cancelled = true;
+        if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
+      };
+    }, [mediaUrl, previewAttempt]);
+
+    const switchView = (next: 'source' | 'output'): void => {
+      if (project === null) return;
+      if (next === 'output' && project.lastRender === null) return;
+      if (next === effView) return;
+      pendingSeekRef.current = null;
+      setViewSource(next);
+      setCurrentTime(0);
+      setVideoError(false);
+    };
+
+    const seekTo = (time: number): void => {
+      if (project === null) return;
+      const target = Math.max(0, time);
+      pendingSeekRef.current = target;
+      if (effView !== 'source') {
+        setViewSource('source');
+        setCurrentTime(target);
+        setVideoError(false);
+        return;
+      }
+      const video = videoRef.current;
+      if (video !== null) {
+        try {
+          video.currentTime = target;
+        } catch {
+          // The media element may not have metadata yet; keep the displayed time.
+        }
+      }
+      setCurrentTime(target);
+    };
+
+    const markAtCursor = (which: 'in' | 'out'): void => {
+      if (!canEdit || project === null) return;
+      const time = Math.round(Math.max(0, Math.min(currentTime, project.media.duration)) * 1000) / 1000;
+      if (which === 'in') setMarkIn(time);
+      else setMarkOut(time);
+      setNotice(null);
+    };
+
+    const sendSelectionRange = async (): Promise<void> => {
+      if (busy !== null) return;
+      if (markIn === null || markOut === null || markOut <= markIn) {
+        setNotice({ tone: 'error', text: t('marksInvalid') });
+        return;
+      }
+      if (sessionId === '') return;
+      setBusy('selection');
+      setNotice(null);
+      try {
+        const envelope = await bridge.sendSelection(sessionId, {
+          kind: 'range',
+          timeRange: { from: markIn, to: markOut, unit: 'seconds' },
+          note: 'Выделено во вкладке «Видео»',
+        });
+        if (envelope.ok === true) {
+          setNotice({ tone: 'ok', text: t('selectionSent') });
+        } else {
+          setNotice({ tone: 'error', text: `${t('selectionFailed')}: ${envelope.error?.message ?? t('unknownError')}` });
+        }
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('selectionFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+      }
+    };
+
+    const keepOnlyRange = async (): Promise<void> => {
+      if (busy !== null || project === null) return;
+      if (markIn === null || markOut === null || markOut <= markIn) {
+        setNotice({ tone: 'error', text: t('marksInvalid') });
+        return;
+      }
+      const duration = project.media.duration;
+      const needBefore = markIn > 0.01;
+      const needAfter = markOut < duration - 0.01;
+      if (!needBefore && !needAfter) {
+        setNotice({ tone: 'error', text: t('keepOnlyFull') });
+        return;
+      }
+      setBusy('keep_only');
+      setNotice(null);
+      try {
+        const steps: Array<{ start: number; end: number }> = [];
+        if (needBefore) steps.push({ start: 0, end: markIn });
+        if (needAfter) steps.push({ start: markOut, end: duration });
+        let last: EditorEnvelope | null = null;
+        for (const step of steps) {
+          const envelope = await bridge.editorCommand(workspaceId, projectId, 'cut_add', {
+            start: step.start,
+            end: step.end,
+            why: 'оставить только выбранный фрагмент',
+          });
+          if (envelope.ok !== true || !isEditorState(envelope.editor)) {
+            setNotice({ tone: 'error', text: `${t('cutFailed')}: ${envelope.error?.message ?? t('unknownError')}` });
+            return;
+          }
+          last = envelope;
+          applyEditorState(envelope.editor);
+        }
+        if (last !== null) applyEnvelope(last, t('cutKept'));
+        setMarkIn(null);
+        setMarkOut(null);
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('cutFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+      }
+    };
+
+    const suggestCuts = async (): Promise<void> => {
+      if (busy !== null || project === null) return;
+      const before = project.cuts.length;
+      setBusy('cut_suggest');
+      setNotice(null);
+      try {
+        const envelope = await bridge.editorCommand(workspaceId, projectId, 'cut_suggest', {});
+        if (applyEnvelope(envelope, undefined, t('cutFailed'))) {
+          const after = envelope.editor?.project?.cuts.length ?? before;
+          setNotice({ tone: 'ok', text: after > before ? t('suggestDone') : t('suggestNone') });
+        }
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('cutFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+      }
+    };
+
+    const runRender = async (): Promise<void> => {
+      if (busy !== null || project === null || workspaceId === '') return;
+      if (subtitles === 'burn' && project.transcript === null) {
+        setNotice({ tone: 'error', text: t('burnNeedTranscript') });
+        return;
+      }
+      setBusy('render');
+      setNotice(null);
+      try {
+        const envelope = await bridge.editorCommand(workspaceId, projectId, 'render', { format, draft, subtitles });
+        if (envelope.ok === true && isEditorState(envelope.editor)) {
+          applyEditorState(envelope.editor);
+          setViewSource('output');
+          pendingSeekRef.current = null;
+          setCurrentTime(0);
+          setVideoError(false);
+          setVideoKey((value) => value + 1);
+          setMarkIn(null);
+          setMarkOut(null);
+          const render = envelope.render;
+          setNotice({
+            tone: 'ok',
+            text: render !== undefined
+              ? `${t('renderDone')}: ${formatClock(render.duration)} · ${render.width}×${render.height} · ${formatBytes(render.size)} · ${render.draft ? t('draftBadge') : t('finalBadge')}`
+              : t('renderDone'),
+          });
+        } else {
+          setNotice({ tone: 'error', text: `${t('renderFailed')}: ${envelope.error?.message ?? t('unknownError')}` });
+        }
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('renderFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+      }
+    };
+
+    const runImport = async (): Promise<void> => {
+      if (busy !== null || workspaceId === '') return;
+      const rawPath = importPath.trim();
+      if (rawPath === '') {
+        setNotice({ tone: 'error', text: t('importEmpty') });
+        return;
+      }
+      setBusy('import');
+      setNotice(null);
+      try {
+        const envelope = await bridge.editorCommand(workspaceId, '', 'import', { path: rawPath });
+        if (envelope.ok === true && isEditorState(envelope.editor)) {
+          setImportPath('');
+          applyEditorState(envelope.editor, t('importDone'));
+        } else {
+          setNotice({ tone: 'error', text: `${t('importFailed')}: ${envelope.error?.message ?? t('unknownError')}` });
+        }
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('importFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+      }
+    };
+
+    const switchProject = (nextId: string): void => {
+      if (busy !== null || nextId === projectId) return;
+      loadSeqRef.current += 1;
+      previousProjectIdRef.current = '';
+      setEditor(null);
+      setProjectId(nextId);
+      setNotice(null);
+      setLoadError('');
+      setLoadStatus('loading');
+      setMarkIn(null);
+      setMarkOut(null);
+      setViewSource('source');
+      setCurrentTime(0);
+      setVideoError(false);
+      pendingSeekRef.current = null;
+      void load(nextId);
+    };
+
+    const subtitleLabel = (mode: string): string => {
+      if (mode === 'burn') return t('subsBurn');
+      if (mode === 'srt') return t('subsSrt');
+      return t('subsOff');
+    };
+
+    const metaLine = project !== null
+      ? `${formatClock(project.media.duration)} · ${project.media.width}×${project.media.height} · ${project.media.fps > 0 ? `${Number.isInteger(project.media.fps) ? project.media.fps : project.media.fps.toFixed(1)} fps · ` : ''}${project.media.hasAudio ? t('withAudio') : t('noAudio')}`
+      : '';
 
     return (
       <div className="dsh-ve-root">
         <style>{CSS}</style>
-        <div className="dsh-ve-inner">
+        <div className="dsh-ve-inner dsh-ve-editor">
           <div className="dsh-ve-head">
             <div>
               <h2 className="dsh-ve-title">{t('title')}</h2>
-              <p className="dsh-ve-subtitle">{t('subtitle')}</p>
+              <p className="dsh-ve-subtitle">{t('viewSubtitle')}</p>
             </div>
-            <span className="dsh-ve-badge">{t('enabledBadge')}</span>
-          </div>
-
-          <section className="dsh-ve-card">
-            <h3>{t('aboutTitle')}</h3>
-            <p>{t('aboutBody')}</p>
-            <ul className="dsh-ve-list">
-              <li>{t('toolState')}</li>
-              <li>{t('toolGuide')}</li>
-              <li>{t('toolSelection')}</li>
-            </ul>
-            <p className="dsh-ve-note">{t('pipelineNote')}</p>
-          </section>
-
-          <section className="dsh-ve-card">
-            <h3>{t('projectTitle')}</h3>
-            {parts.length === 2 ? (
-              <dl className="dsh-ve-dl">
-                <dt>{t('projectName')}</dt>
-                <dd>{title !== '' ? title : '—'}</dd>
-                <dt>{t('projectPath')}</dt>
-                <dd className="dsh-ve-mono">{path !== '' ? path : '—'}</dd>
-              </dl>
-            ) : (
-              <p className="dsh-ve-note">{t('noProject')}</p>
-            )}
-            <div className="dsh-ve-actions">
-              <button type="button" className="dsh-ve-btn dsh-ve-btn-primary" disabled={busy || sessionId === ''} onClick={() => void sendSelection()}>
-                {busy ? t('sending') : t('sendSelection')}
+            <div className="dsh-ve-head-actions">
+              <span className="dsh-ve-badge">{t('enabledBadge')}</span>
+              <button
+                type="button"
+                className="dsh-ve-btn dsh-ve-btn-small"
+                disabled={busy !== null || workspaceId === ''}
+                onClick={() => void load(projectId, { silent: true, noticeOnSuccess: t('refreshDone') })}
+              >
+                {t('refresh')}
               </button>
-              <button type="button" className="dsh-ve-btn" disabled={busy || sessionId === ''} onClick={() => void disableProject()}>
+              <button
+                type="button"
+                className="dsh-ve-btn dsh-ve-btn-small"
+                disabled={busy !== null || sessionId === ''}
+                onClick={() => void disableProject()}
+              >
                 {t('disableProject')}
               </button>
             </div>
-            <p className="dsh-ve-hint">{t('commandHint')}</p>
-            {notice !== '' ? (
-              <p className={`dsh-ve-notice dsh-ve-notice-${tone}`} role="status">
-                {notice}
-              </p>
-            ) : null}
-          </section>
+          </div>
+
+          {loadStatus === 'error' && editor !== null ? (
+            <div className="dsh-ve-alert" role="alert">
+              <div className="dsh-ve-alert-text">
+                <span className="dsh-ve-alert-title">{t('loadErrorTitle')}</span>
+                {loadError !== '' ? <span className="dsh-ve-alert-detail">{loadError}</span> : null}
+              </div>
+              <button
+                type="button"
+                className="dsh-ve-btn dsh-ve-btn-small"
+                disabled={busy !== null}
+                onClick={() => void load(projectId, { silent: true, noticeOnSuccess: t('refreshDone') })}
+              >
+                {t('retry')}
+              </button>
+            </div>
+          ) : null}
+
+          {notice !== null ? (
+            <p className={`dsh-ve-notice dsh-ve-notice-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+              {notice.text}
+            </p>
+          ) : null}
+
+          {editor === null ? (
+            loadStatus === 'loading' ? (
+              <section className="dsh-ve-card">
+                <p className="dsh-ve-note" role="status">{t('loadingEditor')}</p>
+              </section>
+            ) : loadStatus === 'error' ? (
+              <div className="dsh-ve-alert" role="alert">
+                <div className="dsh-ve-alert-text">
+                  <span className="dsh-ve-alert-title">{t('loadErrorTitle')}</span>
+                  {loadError !== '' ? <span className="dsh-ve-alert-detail">{loadError}</span> : null}
+                </div>
+                <button
+                  type="button"
+                  className="dsh-ve-btn dsh-ve-btn-small"
+                  disabled={busy !== null}
+                  onClick={() => void load(projectId)}
+                >
+                  {t('retry')}
+                </button>
+              </div>
+            ) : null
+          ) : project === null ? (
+            <section className="dsh-ve-card">
+              <h3>{t('noVideoTitle')}</h3>
+              <p>{t('noVideoBody')}</p>
+              <label className="dsh-ve-field dsh-ve-field-compact">
+                <span className="dsh-ve-field-label">{t('importLabel')}</span>
+                <input
+                  type="text"
+                  className="dsh-ve-select"
+                  value={importPath}
+                  placeholder={t('importPlaceholder')}
+                  disabled={busy !== null}
+                  onChange={(event) => setImportPath(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void runImport();
+                    }
+                  }}
+                />
+              </label>
+              <div className="dsh-ve-actions" style={{ marginBottom: 0 }}>
+                <button
+                  type="button"
+                  className="dsh-ve-btn dsh-ve-btn-primary"
+                  disabled={busy !== null || workspaceId === ''}
+                  onClick={() => void runImport()}
+                >
+                  {busy === 'import' ? t('importing') : t('importAction')}
+                </button>
+              </div>
+            </section>
+          ) : (
+            <>
+              <div className="dsh-ve-toolbar">
+                <div className="dsh-ve-toolbar-project">
+                  <span className="dsh-ve-toolbar-label">{t('projectLabel')}</span>
+                  {editor.projects.length > 1 ? (
+                    <select
+                      className="dsh-ve-select dsh-ve-toolbar-select"
+                      value={project.id}
+                      disabled={busy !== null}
+                      aria-label={t('projectLabel')}
+                      onChange={(event) => switchProject(event.target.value)}
+                    >
+                      {editor.projects.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {`${item.title} · ${formatClock(item.duration)}`}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="dsh-ve-project-title">{project.title}</span>
+                  )}
+                </div>
+                <span className="dsh-ve-meta">{metaLine}</span>
+              </div>
+              <div className="dsh-ve-source-line">
+                <span className="dsh-ve-meta">{t('sourcePath')}</span>
+                <span className="dsh-ve-mono">{project.sourcePath}</span>
+              </div>
+
+              <div className="dsh-ve-editor-grid">
+                <div className="dsh-ve-col">
+                  <section className="dsh-ve-card">
+                    <div className="dsh-ve-card-head">
+                      <h3>{t('previewTitle')}</h3>
+                      <div className="dsh-ve-seg" role="group" aria-label={t('previewTitle')}>
+                        <button
+                          type="button"
+                          className={effView === 'source' ? 'dsh-ve-seg-btn dsh-ve-seg-btn-active' : 'dsh-ve-seg-btn'}
+                          aria-pressed={effView === 'source'}
+                          disabled={busy === 'render'}
+                          onClick={() => switchView('source')}
+                        >
+                          {t('viewSource')}
+                        </button>
+                        <button
+                          type="button"
+                          className={effView === 'output' ? 'dsh-ve-seg-btn dsh-ve-seg-btn-active' : 'dsh-ve-seg-btn'}
+                          aria-pressed={effView === 'output'}
+                          disabled={project.lastRender === null || busy === 'render'}
+                          title={project.lastRender === null ? t('outputUnavailable') : undefined}
+                          onClick={() => switchView('output')}
+                        >
+                          {t('viewOutput')}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="dsh-ve-video-wrap">
+                      <video
+                        key={`${project.id}-${effView}-${videoKey}-${previewUrl ?? 'loading'}`}
+                        ref={videoRef}
+                        className="dsh-ve-video"
+                        src={previewUrl ?? undefined}
+                        controls
+                        preload="metadata"
+                        onLoadedMetadata={(event) => {
+                          setVideoError(false);
+                          const pending = pendingSeekRef.current;
+                          if (pending !== null) {
+                            pendingSeekRef.current = null;
+                            try {
+                              const max = Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : pending;
+                              event.currentTarget.currentTime = Math.max(0, Math.min(pending, Math.max(0, max - 0.01)));
+                            } catch {
+                              // Seeking before the media is ready is non-fatal.
+                            }
+                            setCurrentTime(pending);
+                          }
+                        }}
+                        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+                        onError={() => setVideoError(true)}
+                      />
+                      {previewLoading ? (
+                        <div className="dsh-ve-video-loading" role="status">{t('loadingPreview')}</div>
+                      ) : null}
+                    </div>
+                    <div className="dsh-ve-time-row">
+                      <span className="dsh-ve-mono">{`${formatClock(currentTime)} / ${formatClock(effectiveDuration)}`}</span>
+                      <span className="dsh-ve-meta">{effView === 'source' ? t('viewSource') : t('viewOutput')}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="dsh-ve-timeline"
+                      disabled={effView !== 'source' || project.media.duration <= 0}
+                      aria-label={t('timelineLabel')}
+                      title={t('timelineLabel')}
+                      onClick={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
+                        seekTo(Math.max(0, Math.min(1, ratio)) * project.media.duration);
+                      }}
+                    >
+                      {project.keepSegments.map((segment, index) => (
+                        <span
+                          key={`keep-${index}`}
+                          className="dsh-ve-timeline-keep"
+                          style={{
+                            left: `${(segment.start / project.media.duration) * 100}%`,
+                            width: `${((segment.end - segment.start) / project.media.duration) * 100}%`,
+                          }}
+                        />
+                      ))}
+                      {project.cuts.map((cut) => (
+                        <span
+                          key={`cut-${cut.id}`}
+                          className="dsh-ve-timeline-cut"
+                          style={{
+                            left: `${(cut.start / project.media.duration) * 100}%`,
+                            width: `${((cut.end - cut.start) / project.media.duration) * 100}%`,
+                          }}
+                        />
+                      ))}
+                      {effView === 'source' ? (
+                        <span
+                          className="dsh-ve-timeline-head"
+                          style={{
+                            left: `${Math.max(0, Math.min(1, currentTime / project.media.duration)) * 100}%`,
+                          }}
+                        />
+                      ) : null}
+                    </button>
+                    <div className="dsh-ve-timeline-scale dsh-ve-meta">
+                      <span>0:00</span>
+                      <span>{project.cuts.length > 0 ? `${t('cutsLabel')}: ${project.cuts.length}` : t('noCuts')}</span>
+                      <span>{formatClock(project.media.duration)}</span>
+                    </div>
+                    {videoError ? (
+                      <div className="dsh-ve-row-message">
+                        <p className="dsh-ve-note dsh-ve-hint-error" role="alert">{t('videoError')}</p>
+                        <button
+                          type="button"
+                          className="dsh-ve-btn dsh-ve-btn-small"
+                          onClick={() => {
+                            setVideoError(false);
+                            setPreviewAttempt((value) => value + 1);
+                          }}
+                        >
+                          {t('retryPreview')}
+                        </button>
+                      </div>
+                    ) : null}
+                    <p className="dsh-ve-note">{effView === 'source' ? t('sourceTimelineHint') : t('outputTimelineHint')}</p>
+                  </section>
+
+                  <section className="dsh-ve-card">
+                    <h3>{t('editTitle')}</h3>
+                    {effView !== 'source' ? (
+                      <p className="dsh-ve-note">{t('outputTimelineHint')}</p>
+                    ) : (
+                      <>
+                        <div className="dsh-ve-marks">
+                          <div className="dsh-ve-mark">
+                            <span className="dsh-ve-mark-label">{t('markIn')}</span>
+                            <span className="dsh-ve-mark-value">{markIn !== null ? formatClock(markIn) : '—'}</span>
+                          </div>
+                          <div className="dsh-ve-mark">
+                            <span className="dsh-ve-mark-label">{t('markOut')}</span>
+                            <span className="dsh-ve-mark-value">{markOut !== null ? formatClock(markOut) : '—'}</span>
+                          </div>
+                          <div className="dsh-ve-mark-range">
+                            <span className="dsh-ve-mark-label">{t('rangeLabel')}</span>
+                            <span className="dsh-ve-mono">{markIn !== null && markOut !== null ? `${formatClock(markIn)} – ${formatClock(markOut)}` : t('noMarks')}</span>
+                          </div>
+                        </div>
+                        <div className="dsh-ve-actions">
+                          <button type="button" className="dsh-ve-btn dsh-ve-btn-small" disabled={!canEdit} onClick={() => markAtCursor('in')}>
+                            {`${t('markIn')} = ${formatClock(currentTime)}`}
+                          </button>
+                          <button type="button" className="dsh-ve-btn dsh-ve-btn-small" disabled={!canEdit} onClick={() => markAtCursor('out')}>
+                            {`${t('markOut')} = ${formatClock(currentTime)}`}
+                          </button>
+                          <button
+                            type="button"
+                            className="dsh-ve-btn dsh-ve-btn-small"
+                            disabled={busy !== null || (markIn === null && markOut === null)}
+                            onClick={() => {
+                              setMarkIn(null);
+                              setMarkOut(null);
+                            }}
+                          >
+                            {t('clearMarks')}
+                          </button>
+                        </div>
+                        {markIn !== null && markOut !== null && markOut <= markIn ? (
+                          <p className="dsh-ve-hint-error" role="status">{t('marksInvalid')}</p>
+                        ) : null}
+                        <div className="dsh-ve-actions">
+                          <button
+                            type="button"
+                            className="dsh-ve-btn dsh-ve-btn-primary"
+                            disabled={!canEdit || !rangeValid}
+                            onClick={() =>
+                              void runCommand(
+                                'cut_add',
+                                { start: markIn, end: markOut, why: 'выбрано во вкладке' },
+                                t('cutAdded'),
+                                t('cutFailed'),
+                                () => {
+                                  setMarkIn(null);
+                                  setMarkOut(null);
+                                },
+                              )
+                            }
+                          >
+                            {busy === 'cut_add' ? t('working') : t('cutRange')}
+                          </button>
+                          <button
+                            type="button"
+                            className="dsh-ve-btn"
+                            disabled={!canEdit || !rangeValid}
+                            onClick={() => void keepOnlyRange()}
+                          >
+                            {busy === 'keep_only' ? t('working') : t('keepOnly')}
+                          </button>
+                          <button
+                            type="button"
+                            className="dsh-ve-btn"
+                            disabled={busy !== null || !rangeValid || sessionId === ''}
+                            onClick={() => void sendSelectionRange()}
+                          >
+                            {t('sendSelectionRange')}
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                    <div className="dsh-ve-cuts-head">
+                      <h4>{t('cutsLabel')}</h4>
+                      <div className="dsh-ve-btn-row">
+                        {project.transcript !== null ? (
+                          <button
+                            type="button"
+                            className="dsh-ve-btn dsh-ve-btn-small"
+                            disabled={busy !== null}
+                            onClick={() => void suggestCuts()}
+                          >
+                            {t('suggestCuts')}
+                          </button>
+                        ) : null}
+                        {project.cuts.length > 0 ? (
+                          <button
+                            type="button"
+                            className="dsh-ve-btn dsh-ve-btn-small"
+                            disabled={busy !== null}
+                            onClick={() => void runCommand('cut_clear', {}, t('cutsCleared'), t('cutFailed'))}
+                          >
+                            {t('clearCuts')}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    {project.cuts.length === 0 ? (
+                      <p className="dsh-ve-note">{t('noCuts')}</p>
+                    ) : (
+                      <ul className="dsh-ve-cut-list">
+                        {project.cuts.map((cut, index) => (
+                          <li key={cut.id} className="dsh-ve-cut-row">
+                            <span className="dsh-ve-mono">{`${formatClock(cut.start)} – ${formatClock(cut.end)}`}</span>
+                            <span className="dsh-ve-cut-why">{cut.why}</span>
+                            <button
+                              type="button"
+                              className="dsh-ve-icon-btn"
+                              disabled={busy !== null}
+                              aria-label={`${t('removeCut')} ${index + 1}`}
+                              title={`${t('removeCut')} ${index + 1}`}
+                              onClick={() =>
+                                void runCommand('cut_remove', { index: index + 1 }, t('cutRemoved'), t('cutFailed'))
+                              }
+                            >
+                              ×
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="dsh-ve-note">{`${t('keepSummary')}: ${project.keepSegments.length} · ${formatClock(project.outputDuration)}`}</p>
+                    {project.cuts.length > 0 && project.keepSegments.length > 0 ? (
+                      <div className="dsh-ve-chips">
+                        {project.keepSegments.map((segment, index) => (
+                          <span key={index} className="dsh-ve-chip dsh-ve-mono">{`${formatClock(segment.start)} – ${formatClock(segment.end)}`}</span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </section>
+                </div>
+
+                <div className="dsh-ve-col">
+                  <section className="dsh-ve-card">
+                    <h3>{t('renderTitle')}</h3>
+                    <label className="dsh-ve-field dsh-ve-field-compact">
+                      <span className="dsh-ve-field-label">{t('formatLabel')}</span>
+                      <select
+                        className="dsh-ve-select dsh-ve-select-compact"
+                        value={format}
+                        disabled={busy !== null}
+                        onChange={(event) => setFormat(event.target.value as EditorSettings['format'])}
+                      >
+                        <option value="source">{t('formatSource')}</option>
+                        <option value="landscape">{t('formatLandscape')}</option>
+                        <option value="vertical">{t('formatVertical')}</option>
+                        <option value="square">{t('formatSquare')}</option>
+                      </select>
+                    </label>
+                    <label className="dsh-ve-check">
+                      <input
+                        type="checkbox"
+                        checked={draft}
+                        disabled={busy !== null}
+                        onChange={(event) => setDraft(event.target.checked)}
+                      />
+                      <span>{t('draftLabel')}</span>
+                    </label>
+                    <label className="dsh-ve-field dsh-ve-field-compact">
+                      <span className="dsh-ve-field-label">{t('subtitlesLabel')}</span>
+                      <select
+                        className="dsh-ve-select dsh-ve-select-compact"
+                        value={subtitles}
+                        disabled={busy !== null}
+                        onChange={(event) => setSubtitles(event.target.value as EditorSettings['subtitles'])}
+                      >
+                        <option value="off">{t('subsOff')}</option>
+                        <option value="srt">{t('subsSrt')}</option>
+                        <option value="burn">{t('subsBurn')}</option>
+                      </select>
+                    </label>
+                    {subtitles === 'burn' && project.transcript === null ? (
+                      <p className="dsh-ve-note">{t('burnNeedTranscript')}</p>
+                    ) : null}
+                    {effectiveSubtitleStyle !== null ? (
+                      <p className="dsh-ve-meta">
+                        {`${t('styleInfo')}: ${effectiveSubtitleStyle.fontName} · ${effectiveSubtitleStyle.fontSize} px · ${effectiveSubtitleStyle.textColor}${effectiveSubtitleStyle.bold ? ' · bold' : ''}${project.style === null ? ` · ${t('styleDefault')}` : ''}`}
+                      </p>
+                    ) : null}
+                    <div className="dsh-ve-actions" style={{ marginTop: 10, marginBottom: 0 }}>
+                      <button
+                        type="button"
+                        className="dsh-ve-btn dsh-ve-btn-primary"
+                        disabled={busy !== null || workspaceId === '' || (subtitles === 'burn' && project.transcript === null)}
+                        onClick={() => void runRender()}
+                      >
+                        {busy === 'render' ? t('rendering') : draft ? t('renderDraft') : t('renderFinal')}
+                      </button>
+                    </div>
+                    {project.lastRender !== null ? (
+                      <div className="dsh-ve-render-info">
+                        <h4>{t('lastRenderTitle')}</h4>
+                        <div className="dsh-ve-meta">
+                          {`${project.lastRender.width}×${project.lastRender.height} · ${formatClock(project.lastRender.duration)} · ${formatBytes(project.lastRender.size)} · ${project.lastRender.draft ? t('draftBadge') : t('finalBadge')} · ${project.lastRender.format} · ${subtitleLabel(project.lastRender.subtitles)}`}
+                        </div>
+                        <div className="dsh-ve-render-path dsh-ve-mono">{project.lastRender.absolutePath}</div>
+                        <button type="button" className="dsh-ve-btn dsh-ve-btn-small" disabled={busy === 'render'} onClick={() => switchView('output')}>
+                          {t('openOutput')}
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="dsh-ve-note">{t('noRender')}</p>
+                    )}
+                  </section>
+
+                  <section className="dsh-ve-card">
+                    <h3>{t('transcriptTitle')}</h3>
+                    {project.transcript === null ? (
+                      <>
+                        <p className="dsh-ve-note">{t('transcriptEmpty')}</p>
+                        <div className="dsh-ve-actions" style={{ marginTop: 10, marginBottom: 0 }}>
+                          <button
+                            type="button"
+                            className="dsh-ve-btn dsh-ve-btn-small"
+                            disabled={busy !== null || workspaceId === ''}
+                            onClick={() => void runCommand('transcribe', {}, t('transcribeDone'), t('transcribeFailed'))}
+                          >
+                            {busy === 'transcribe' ? t('transcribing') : t('transcribe')}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="dsh-ve-meta">
+                          {`${project.transcript.lang} · ${project.transcript.source} · ${project.transcript.wordsCount} ${t('wordsCount')}`}
+                        </p>
+                        <p className="dsh-ve-note">{t('transcriptClickHint')}</p>
+                        <div className="dsh-ve-cues">
+                          {project.transcript.cues.map((cue, index) => (
+                            <button key={index} type="button" className="dsh-ve-cue" onClick={() => seekTo(cue.start)}>
+                              <span className="dsh-ve-cue-time dsh-ve-mono">{formatClock(cue.start)}</span>
+                              <span className="dsh-ve-cue-text">{cue.text}</span>
+                            </button>
+                          ))}
+                        </div>
+                        {project.transcript.text !== '' ? (
+                          <details className="dsh-ve-details">
+                            <summary>{t('fullText')}</summary>
+                            <p>{project.transcript.text}</p>
+                          </details>
+                        ) : null}
+                      </>
+                    )}
+                  </section>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
