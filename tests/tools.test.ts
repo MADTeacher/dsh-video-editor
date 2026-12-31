@@ -154,21 +154,30 @@ describe('video_* agent tools with the real editing engine', () => {
     });
     expect((cut as unknown as { outputDuration: number }).outputDuration).toBeGreaterThan(2.7);
 
+    const moved = await tool('video_cut').execute({ action: 'update', index: 1, start: 1.2, end: 2.2, why: 'сдвинут' }, exec);
+    expect(moved).toMatchObject({ ok: true, cuts: [{ id: 'cut-1', start: 1.2, end: 2.2, why: 'сдвинут' }] });
+    expect(await tool('video_history').execute({ action: 'undo' }, exec)).toMatchObject({
+      ok: true, project: { cuts: [{ start: 1.5, end: 2.5 }] }, history: { undoCount: 1, redoCount: 1 },
+    });
+    expect(await tool('video_history').execute({ action: 'redo' }, exec)).toMatchObject({
+      ok: true, project: { cuts: [{ start: 1.2, end: 2.2 }] }, history: { undoCount: 2, redoCount: 0 },
+    });
+
     const badCut = await tool('video_cut').execute({ action: 'add', start: 0, end: 100 }, exec);
     expect(badCut).toMatchObject({ ok: false, error: { code: 'E400' } });
     const badAction = await tool('video_cut').execute({ action: 'trim' }, exec);
     expect(badAction).toMatchObject({ ok: false, error: { code: 'E400' } });
 
-    const styled = await tool('video_style').execute({ format: 'square', draft: true, subtitles: 'burn', fontSize: 48 }, exec);
+    const styled = await tool('video_style').execute({ format: 'square', draft: true, subtitles: 'burn', fontSize: 48, cropX: 25, cropY: -10 }, exec);
     expect(styled).toMatchObject({
       ok: true,
-      project: { settings: { format: 'square', draft: true, subtitles: 'burn' }, style: { fontSize: 48 } },
+      project: { settings: { format: 'square', draft: true, subtitles: 'burn', cropX: 25, cropY: -10 }, style: { fontSize: 48 } },
     });
 
     const rendered = await tool('video_render').execute({}, exec) as Record<string, unknown>;
     expect(rendered).toMatchObject({
       ok: true,
-      render: { format: 'square', draft: true, subtitles: 'burn', width: 540, height: 540, cuts: 1 },
+      render: { format: 'square', draft: true, subtitles: 'burn', width: 540, height: 540, cuts: 1, cropX: 25, cropY: -10 },
       project: { id: projectId },
     });
     const render = rendered.render as { absolutePath: string; duration: number };
@@ -192,5 +201,16 @@ describe('video_* agent tools with the real editing engine', () => {
     const removed = await tool('video_cut').execute({ action: 'remove', index: 1 }, exec);
     expect(removed).toMatchObject({ ok: true, cuts: [] });
     expect((removed as unknown as { outputDuration: number }).outputDuration).toBeCloseTo(4, 1);
+
+    expect(await tool('video_project').execute({ action: 'rename', title: 'Новый ролик' }, exec)).toMatchObject({
+      ok: true, project: { title: 'Новый ролик' },
+    });
+    expect(await tool('video_history').execute({ action: 'undo' }, exec)).toMatchObject({ ok: true, project: { title: 'Ролик' } });
+    expect(await tool('video_history').execute({ action: 'redo' }, exec)).toMatchObject({ ok: true, project: { title: 'Новый ролик' } });
+
+    const deleted = await tool('video_project').execute({ action: 'delete', projectId }, exec);
+    expect(deleted).toMatchObject({ ok: true, deleted: { id: projectId, title: 'Новый ролик' }, projects: [] });
+    expect((await tool('video_project').execute({ action: 'delete' }, exec))).toMatchObject({ ok: false, error: { code: 'E400' } });
+    expect(await tool('video_history').execute({ action: 'undo', projectId }, exec)).toMatchObject({ ok: false, error: { code: 'E404' } });
   }, 120_000);
 });

@@ -63,6 +63,8 @@ export const VIDEO_TOOL_NAMES = [
   'video_style',
   'video_render',
   'video_frames',
+  'video_project',
+  'video_history',
 ] as const;
 
 export type VideoToolName = (typeof VIDEO_TOOL_NAMES)[number];
@@ -77,9 +79,15 @@ export const UI_COMMANDS = [
   'selection_set',
   'import',
   'cut_add',
+  'cut_update',
   'cut_remove',
   'cut_clear',
   'cut_suggest',
+  'style_set',
+  'undo',
+  'redo',
+  'project_rename',
+  'project_delete',
   'transcribe',
   'render',
 ] as const;
@@ -92,4 +100,6 @@ export const ROUTES = {
   ui: '/video-editor/ui',
   editor: '/video-editor/editor',
   media: '/video-editor/media',
+  stream: '/video-editor/stream',
+  upload: '/video-editor/upload',
 } as const;

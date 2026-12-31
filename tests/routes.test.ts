@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProjectRegistry } from '../src/host/registry.js';
 import { VideoEditorService } from '../src/host/service.js';
-import { createFetchHandlers, createMediaHandler, registerRoutes, runUiCommand, type WebRouteDefinition } from '../src/host/routes.js';
+import { createFetchHandlers, createMediaHandler, createStreamHandler, createUploadHandler, registerRoutes, runUiCommand, type WebRouteDefinition } from '../src/host/routes.js';
 import { VideoEditorEngine } from '../src/host/editor.js';
 import { ROUTES } from '../src/shared/contracts.js';
 import { makeFakeAgent, makeFakeHost, selectionTextOf } from './helpers.js';
@@ -293,8 +293,12 @@ describe('editor HTTP routes and UI commands (real ffmpeg)', () => {
     expect(suggested.body).toMatchObject({ ok: true, editor: { project: { cuts: [{ start: 1.65, end: 2.35 }] } } });
 
     const mediaHandler = createMediaHandler(host, service, engine);
+    const streamHandler = createStreamHandler(host, service, engine);
+    const uploadHandler = createUploadHandler(host, service, engine);
     const server = createServer((req, res) => {
-      void Promise.resolve(mediaHandler(req, res)).catch(() => {
+      const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+      const handler = pathname === ROUTES.stream ? streamHandler : pathname === ROUTES.upload ? uploadHandler : mediaHandler;
+      void Promise.resolve(handler(req, res)).catch(() => {
         if (!res.headersSent) res.statusCode = 500;
         res.end();
       });
@@ -344,6 +348,42 @@ describe('editor HTTP routes and UI commands (real ffmpeg)', () => {
 
       const postMedia = await fetch(sourceUrl, { method: 'POST' });
       expect(postMedia.status).toBe(405);
+
+      const origin = `http://127.0.0.1:${port}`;
+      const stream = await fetch(`${origin}/video-editor/stream?workspaceId=ws-1&projectId=${project.id}&kind=source&start=1`);
+      expect(stream.status).toBe(200);
+      expect(stream.headers.get('content-type')).toBe('video/mp4');
+      expect(stream.headers.get('x-mse-mime')).toMatch(/^video\/mp4; codecs="avc1\.[0-9A-F]{6},mp4a\.40\.2"$/);
+      const streamBytes = Buffer.from(await stream.arrayBuffer());
+      expect(streamBytes.length).toBeGreaterThan(1000);
+      expect(streamBytes.subarray(4, 8).toString('ascii')).toBe('ftyp');
+      expect(streamBytes.includes(Buffer.from('moov'))).toBe(true);
+      expect(streamBytes.includes(Buffer.from('moof'))).toBe(true);
+
+      const uploadResponse = await fetch(`${origin}/video-editor/upload?workspaceId=ws-1&name=${encodeURIComponent('загрузка.mp4')}&title=${encodeURIComponent('Из браузера')}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: readFileSync(videoPath),
+      });
+      expect(uploadResponse.status).toBe(200);
+      const uploadBody = await uploadResponse.json() as {
+        ok: boolean;
+        project: { id: string; title: string; sourcePath: string };
+        upload: { name: string; bytes: number };
+      };
+      expect(uploadBody).toMatchObject({ ok: true, project: { title: 'Из браузера' }, upload: { name: 'загрузка.mp4', bytes: readFileSync(videoPath).length } });
+      expect(uploadBody.project.sourcePath).toContain('uploads');
+      expect(existsSync(uploadBody.project.sourcePath)).toBe(true);
+      expect(engine.listProjects('ws-1')).toHaveLength(2);
+
+      const badUpload = await fetch(`${origin}/video-editor/upload?workspaceId=ws-1&name=evil.exe`, { method: 'POST', body: 'x' });
+      expect(badUpload.status).toBe(400);
+
+      const deletedUpload = await postUi({ command: 'project_delete', workspaceId: 'ws-1', projectId: uploadBody.project.id, args: {} });
+      expect(deletedUpload.body).toMatchObject({ ok: true, deleted: { id: uploadBody.project.id, title: 'Из браузера' } });
+      expect(existsSync(uploadBody.project.sourcePath)).toBe(false);
+      expect(existsSync(videoPath)).toBe(true);
+      expect(engine.listProjects('ws-1')).toHaveLength(1);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -360,7 +400,7 @@ describe('editor HTTP routes and UI commands (real ffmpeg)', () => {
       effect: (cb: () => unknown) => cb(),
     } as unknown as Record<string, unknown>;
     registerRoutes(ctx, service, gate, engine);
-    expect(routes.map((route) => route.path)).toEqual([ROUTES.projects, ROUTES.ui, ROUTES.editor, ROUTES.media]);
+    expect(routes.map((route) => route.path)).toEqual([ROUTES.projects, ROUTES.ui, ROUTES.editor, ROUTES.media, ROUTES.stream, ROUTES.upload]);
     expect(routes.every((route) => route.auth === 'required' && route.kind === 'exact')).toBe(true);
   }, 120_000);
 });

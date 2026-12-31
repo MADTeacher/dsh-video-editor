@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { VideoEditorEngine } from '../src/host/editor.js';
-import { probeMedia } from '../src/host/ffmpeg.js';
+import { probeMedia, runProcess } from '../src/host/ffmpeg.js';
 import { ffmpegPair, makeSampleVideo, SAMPLE_SRT } from './fixtures.js';
 
 const dirs: string[] = [];
@@ -99,7 +99,7 @@ describe('VideoEditorEngine (real ffmpeg)', () => {
       textColor: '#FFEEDD',
       outlineColor: '#112233',
     });
-    expect(styled.settings).toEqual({ format: 'vertical', draft: true, subtitles: 'burn' });
+    expect(styled.settings).toEqual({ format: 'vertical', draft: true, subtitles: 'burn', cropX: 0, cropY: 0 });
     expect(styled.style).toMatchObject({ fontName: 'Arial', fontSize: 50, marginV: 100, outline: 4, textColor: '#FFEEDD' });
 
     const first = await engine.render('ws-1', imported.id);
@@ -169,5 +169,89 @@ describe('VideoEditorEngine (real ffmpeg)', () => {
     const finalState = engine.editorState('ws-1', imported.id).project!;
     expect(finalState.renders).toHaveLength(3);
     expect(finalState.lastRender?.id).toBe(finalRender.render.id);
+  }, 120_000);
+
+  it('supports manual crop offsets, undo/redo, rename/delete and MSE preview plan', async (context) => {
+    const pair = ffmpegPair();
+    if (pair === null) {
+      context.skip();
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ve-features-'));
+    dirs.push(dir);
+    const workspaceRoot = join(dir, 'workspace');
+    mkdirSync(workspaceRoot, { recursive: true });
+    const videoPath = join(workspaceRoot, 'sample.mp4');
+    await makeSampleVideo(pair, videoPath);
+    const engine = new VideoEditorEngine({
+      dataDir: join(dir, 'data'),
+      ffmpeg: { ffmpegPath: pair.ffmpeg, ffprobePath: pair.ffprobe },
+      renderTimeoutMs: 120_000,
+    });
+    const imported = await engine.importVideo('ws-1', workspaceRoot, videoPath, 'Исходное имя');
+    expect(engine.editorState('ws-1', imported.id).history).toEqual({ undoCount: 0, redoCount: 0 });
+
+    const plan = await engine.previewPlan('ws-1', imported.id, 'source', 1);
+    expect(plan.transcode).toBe(false);
+    expect(plan.mime).toMatch(/^video\/mp4; codecs="avc1\.[0-9A-F]{6},mp4a\.40\.2"$/);
+    expect(plan.args).toContain('frag_keyframe+empty_moov+default_base_moof');
+    expect(plan.args).toContain('pipe:1');
+
+    const centered = await engine.render('ws-1', imported.id, { format: 'square', draft: true, subtitles: 'off', cropX: 0, cropY: 0 });
+    expect(centered.render).toMatchObject({ format: 'square', width: 540, height: 540, cropX: 0, cropY: 0 });
+    const centeredFrame = (await engine.extractFrames('ws-1', imported.id, { source: 'output', times: [0.5] })).frames[0].path;
+    const centeredBytes = readFileSync(centeredFrame);
+
+    const shifted = await engine.render('ws-1', imported.id, { format: 'square', draft: true, subtitles: 'off', cropX: 50, cropY: -50 });
+    expect(shifted.render).toMatchObject({ cropX: 50, cropY: -50 });
+    expect(engine.editorState('ws-1', imported.id).project?.settings).toMatchObject({ cropX: 50, cropY: -50 });
+    const shiftedFrame = (await engine.extractFrames('ws-1', imported.id, { source: 'output', times: [0.5] })).frames[0].path;
+    expect(readFileSync(shiftedFrame).equals(centeredBytes)).toBe(false);
+
+    const undoneCrop = engine.undo('ws-1', imported.id);
+    expect(undoneCrop.settings).toMatchObject({ format: 'square', cropX: 0, cropY: 0 });
+    const undoneFormat = engine.undo('ws-1', imported.id);
+    expect(undoneFormat.settings).toMatchObject({ format: 'source', cropX: 0, cropY: 0 });
+    expect(engine.redo('ws-1', imported.id).settings.format).toBe('square');
+    expect(engine.redo('ws-1', imported.id).settings).toMatchObject({ cropX: 50, cropY: -50 });
+    expect(engine.editorState('ws-1', imported.id).history).toEqual({ undoCount: 2, redoCount: 0 });
+
+    engine.addCut('ws-1', imported.id, 1, 2, 'ручной рез');
+    const moved = engine.updateCut('ws-1', imported.id, 1, 0.5, 1.2, 'перетаскивание');
+    expect(moved.cuts).toEqual([{ id: 'cut-1', start: 0.5, end: 1.2, why: 'перетаскивание' }]);
+    expect(() => engine.updateCut('ws-1', imported.id, 1, 0, 4)).toThrowError(/весь ролик/);
+    const undoMove = engine.undo('ws-1', imported.id);
+    expect(undoMove.cuts).toEqual([{ id: 'cut-1', start: 1, end: 2, why: 'ручной рез' }]);
+    expect(engine.redo('ws-1', imported.id).cuts[0]).toMatchObject({ start: 0.5, end: 1.2 });
+
+    expect(engine.renameProject('ws-1', imported.id, 'Новое название').title).toBe('Новое название');
+    expect(engine.editorState('ws-1', imported.id).projects[0]?.title).toBe('Новое название');
+    expect(engine.undo('ws-1', imported.id).title).toBe('Исходное имя');
+    expect(engine.redo('ws-1', imported.id).title).toBe('Новое название');
+
+    const deleted = engine.deleteProject('ws-1', imported.id);
+    expect(deleted.deletedId).toBe(imported.id);
+    expect(engine.getProject('ws-1', imported.id)).toBeNull();
+    expect(existsSync(videoPath)).toBe(true);
+
+    // A portrait source has slack only along the vertical axis; verify cropY
+    // alone actually moves the crop window in the rendered pixels.
+    const portraitPath = join(workspaceRoot, 'portrait.mp4');
+    const transposed = await runProcess(
+      pair.ffmpeg,
+      ['-y', '-hide_banner', '-loglevel', 'error', '-i', videoPath, '-vf', 'transpose=1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'copy', portraitPath],
+      { timeoutMs: 60_000 },
+    );
+    expect(transposed.code).toBe(0);
+    const portrait = await engine.importVideo('ws-1', workspaceRoot, portraitPath, 'Портрет');
+    expect(portrait.media.width).toBeLessThan(portrait.media.height);
+    const top = await engine.render('ws-1', portrait.id, { format: 'square', draft: true, subtitles: 'off', cropX: 0, cropY: -50 });
+    expect(top.render).toMatchObject({ width: 540, height: 540, cropX: 0, cropY: -50 });
+    const topFrame = (await engine.extractFrames('ws-1', portrait.id, { source: 'output', times: [0.5] })).frames[0].path;
+    const topBytes = readFileSync(topFrame);
+    const bottom = await engine.render('ws-1', portrait.id, { format: 'square', draft: true, subtitles: 'off', cropX: 0, cropY: 50 });
+    expect(bottom.render).toMatchObject({ cropX: 0, cropY: 50 });
+    const bottomFrame = (await engine.extractFrames('ws-1', portrait.id, { source: 'output', times: [0.5] })).frames[0].path;
+    expect(readFileSync(bottomFrame).equals(topBytes)).toBe(false);
   }, 120_000);
 });

@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createReadStream, createWriteStream, rmSync, statSync } from 'node:fs';
 import { ERROR_CODES, HostError, fail, ok, toEnvelope } from './errors.js';
 import type { Envelope } from '../shared/contracts.js';
 import type { AgentGate } from './gate.js';
@@ -107,7 +109,10 @@ export async function runUiCommand(
     }
 
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
-    const editorCommands: readonly UiCommandName[] = ['import', 'cut_add', 'cut_remove', 'cut_clear', 'cut_suggest', 'transcribe', 'render'];
+    const editorCommands: readonly UiCommandName[] = [
+      'import', 'cut_add', 'cut_update', 'cut_remove', 'cut_clear', 'cut_suggest',
+      'style_set', 'undo', 'redo', 'project_rename', 'project_delete', 'transcribe', 'render',
+    ];
     if (editorCommands.includes(command)) {
       if (editor === undefined) throw new HostError(ERROR_CODES.INTERNAL, 'движок видеоредактора не инициализирован');
       const workspaceId = typeof request.workspaceId === 'string' ? request.workspaceId.trim() : '';
@@ -121,17 +126,31 @@ export async function runUiCommand(
         resultProjectId = imported.id;
       } else if (command === 'cut_add') {
         editor.addCut(workspaceId, projectId, args.start, args.end, args.why);
+      } else if (command === 'cut_update') {
+        editor.updateCut(workspaceId, projectId, args.index, args.start, args.end, args.why);
       } else if (command === 'cut_remove') {
         editor.removeCut(workspaceId, projectId, args.index);
       } else if (command === 'cut_clear') {
         editor.clearCuts(workspaceId, projectId);
       } else if (command === 'cut_suggest') {
         editor.suggestCuts(workspaceId, projectId, args.silence);
+      } else if (command === 'style_set') {
+        editor.setSettings(workspaceId, projectId, args);
+      } else if (command === 'undo') {
+        editor.undo(workspaceId, projectId);
+      } else if (command === 'redo') {
+        editor.redo(workspaceId, projectId);
+      } else if (command === 'project_rename') {
+        editor.renameProject(workspaceId, projectId, args.title);
+      } else if (command === 'project_delete') {
+        const deleted = editor.deleteProject(workspaceId, projectId);
+        resultProjectId = null;
+        extra = { deleted: { id: deleted.deletedId, title: deleted.title } };
       } else if (command === 'transcribe') {
         await editor.transcribe(workspaceId, projectId, { force: args.force === true });
       } else {
         const patch: Record<string, unknown> = {};
-        for (const key of ['format', 'draft', 'subtitles']) {
+        for (const key of ['format', 'draft', 'subtitles', 'cropX', 'cropY']) {
           if (args[key] !== undefined) patch[key] = args[key];
         }
         const rendered = await editor.render(workspaceId, projectId, patch, args.output);
@@ -414,6 +433,138 @@ export function createMediaHandler(host: RoutesHost, service: VideoEditorService
   };
 }
 
+export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024;
+
+/** Streams a browser file upload to disk, then imports it as a new video project. */
+export function createUploadHandler(host: RoutesHost, service: VideoEditorService, editor?: VideoEditorEngine): WebRouteDefinition['handler'] {
+  return async (req, res) => {
+    let target: { file: string; name: string; title: string } | null = null;
+    try {
+      if ((req.method ?? 'GET').toUpperCase() !== 'POST') {
+        sendNodeJson(res, 405, fail(ERROR_CODES.INVALID_ARGUMENT, 'метод не поддерживается: ожидается POST'), { allow: 'POST' });
+        return;
+      }
+      if (editor === undefined) throw new HostError(ERROR_CODES.INTERNAL, 'движок видеоредактора не инициализирован');
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const workspaceId = (url.searchParams.get('workspaceId') ?? '').trim();
+      if (workspaceId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+      const workspaceInfo = service.requireWorkspace(host, workspaceId);
+      target = editor.uploadTarget(workspaceId, url.searchParams.get('name'));
+      const requestedTitle = (url.searchParams.get('title') ?? '').trim();
+      const out = createWriteStream(target.file, { flags: 'wx' });
+      let total = 0;
+      let tooLarge = false;
+      try {
+        for await (const rawChunk of req) {
+          const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk as string);
+          total += chunk.length;
+          if (total > MAX_UPLOAD_BYTES) {
+            tooLarge = true;
+            break;
+          }
+          if (!out.write(chunk)) await once(out, 'drain');
+        }
+        if (tooLarge) {
+          out.destroy();
+        } else {
+          await new Promise<void>((resolve, reject) => {
+            out.once('error', reject);
+            out.end(() => resolve());
+          });
+        }
+      } catch (error) {
+        out.destroy();
+        try { rmSync(target.file, { force: true }); } catch { /* best-effort cleanup */ }
+        throw error;
+      }
+      if (tooLarge) {
+        try { rmSync(target.file, { force: true }); } catch { /* best-effort cleanup */ }
+        sendNodeJson(res, 413, fail(ERROR_CODES.INVALID_ARGUMENT, `файл больше допустимого размера ${MAX_UPLOAD_BYTES} байт`));
+        return;
+      }
+      if (total === 0) {
+        try { rmSync(target.file, { force: true }); } catch { /* best-effort cleanup */ }
+        throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'загруженный файл пуст');
+      }
+      const imported = await editor.importVideo(workspaceId, workspaceInfo.path, target.file, requestedTitle !== '' ? requestedTitle : target.title);
+      const state = editor.editorState(workspaceId, imported.id);
+      sendNodeJson(res, 200, ok({ editor: state, project: state.project, upload: { name: target.name, bytes: total } }));
+    } catch (error) {
+      if (target !== null) {
+        try { rmSync(target.file, { force: true }); } catch { /* best-effort cleanup */ }
+      }
+      if (!res.headersSent) {
+        const status = error instanceof HostError
+          ? error.code === ERROR_CODES.NOT_FOUND ? 404 : error.code === ERROR_CODES.INVALID_ARGUMENT ? 400 : 500
+          : 500;
+        sendNodeJson(res, status, toEnvelope(error));
+      } else {
+        try { res.end(); } catch { /* response already gone */ }
+      }
+    }
+  };
+}
+
+/**
+ * Streams a fragmented-MP4 preview for MSE. ffmpeg writes to stdout and is
+ * killed when the client disconnects; no full file is buffered in memory or on disk.
+ */
+export function createStreamHandler(host: RoutesHost, service: VideoEditorService, editor?: VideoEditorEngine): WebRouteDefinition['handler'] {
+  return async (req, res) => {
+    try {
+      if ((req.method ?? 'GET').toUpperCase() !== 'GET') {
+        sendNodeJson(res, 405, fail(ERROR_CODES.INVALID_ARGUMENT, 'метод не поддерживается: ожидается GET'), { allow: 'GET' });
+        return;
+      }
+      if (editor === undefined) throw new HostError(ERROR_CODES.INTERNAL, 'движок видеоредактора не инициализирован');
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const workspaceId = (url.searchParams.get('workspaceId') ?? '').trim();
+      const projectId = (url.searchParams.get('projectId') ?? '').trim();
+      const kind = url.searchParams.get('kind') ?? 'source';
+      if (workspaceId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+      if (projectId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'projectId: ожидается непустая строка');
+      service.requireWorkspace(host, workspaceId);
+      const startRaw = url.searchParams.has('start') ? Number(url.searchParams.get('start')) : 0;
+      const plan = await editor.previewPlan(workspaceId, projectId, kind, startRaw);
+      res.statusCode = 200;
+      res.setHeader('content-type', 'video/mp4');
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('accept-ranges', 'none');
+      res.setHeader('x-content-type-options', 'nosniff');
+      res.setHeader('x-mse-mime', plan.mime);
+      res.setHeader('x-preview-transcode', plan.transcode ? '1' : '0');
+      res.setHeader('x-preview-start', String(plan.start));
+      const child = spawn(plan.ffmpeg, plan.args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (stderr.length < 8192) stderr += chunk.toString('utf8');
+      });
+      child.on('error', () => {
+        if (!res.headersSent) sendNodeJson(res, 500, fail(ERROR_CODES.INTERNAL, 'не удалось запустить ffmpeg для потокового предпросмотра'));
+        else res.destroy();
+      });
+      res.on('close', () => {
+        if (!child.killed) {
+          try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        }
+      });
+      child.on('close', (code) => {
+        if (code !== 0 && code !== null && !res.writableEnded) res.destroy();
+      });
+      if (child.stdout !== null) child.stdout.pipe(res);
+    } catch (error) {
+      if (!res.headersSent) {
+        const status = error instanceof HostError
+          ? error.code === ERROR_CODES.NOT_FOUND ? 404 : error.code === ERROR_CODES.INVALID_ARGUMENT ? 400 : 500
+          : 500;
+        sendNodeJson(res, status, toEnvelope(error));
+      } else {
+        try { res.destroy(); } catch { /* response already gone */ }
+      }
+    }
+  };
+}
+
 /** Registers the HTTP routes on the optional `webServer` service. */
 export function registerRoutes(
   ctx: unknown,
@@ -443,6 +594,8 @@ export function registerRoutes(
   if (editor !== undefined) {
     routes.push({ kind: 'exact', path: ROUTES.editor, auth: 'required', handler: toNodeHandler(handlers.editor) });
     routes.push({ kind: 'exact', path: ROUTES.media, auth: 'required', handler: createMediaHandler(host, service, editor) });
+    routes.push({ kind: 'exact', path: ROUTES.stream, auth: 'required', handler: createStreamHandler(host, service, editor) });
+    routes.push({ kind: 'exact', path: ROUTES.upload, auth: 'required', handler: createUploadHandler(host, service, editor) });
   }
 
   const registerOn = (context: Record<string, unknown>, webServer: WebServerLike): void => {

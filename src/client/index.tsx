@@ -30,6 +30,8 @@ const PROBE_ID = 'video-editor-probe';
 const PROJECTS_URL = '/video-editor/projects';
 const UI_URL = '/video-editor/ui';
 const EDITOR_URL = '/video-editor/editor';
+const STREAM_URL = '/video-editor/stream';
+const UPLOAD_URL = '/video-editor/upload';
 
 type Dict = Record<string, string>;
 
@@ -148,6 +150,48 @@ const DICT: { ru: Dict; en: Dict } = {
     loadingPreview: 'Загружаю предпросмотр…',
     retryPreview: 'Повторить',
     timelineLabel: 'Таймлайн исходника: нажмите, чтобы перейти к моменту',
+    uploadButton: 'Загрузить файл с компьютера',
+    uploading: 'Загружаю…',
+    uploadProgress: 'Загрузка файла: {n}%',
+    uploadDone: 'Файл загружен и импортирован.',
+    uploadFailed: 'Не удалось загрузить видео',
+    uploadNetworkError: 'сетевая ошибка при загрузке',
+    uploadHint: 'Файл передаётся в локальный DSH по частям и сохраняется в каталог данных плагина.',
+    renameProject: 'Переименовать',
+    renameLabel: 'Новое название видео-проекта',
+    renameSave: 'Сохранить название',
+    renameCancel: 'Отмена',
+    renameDone: 'Проект переименован.',
+    renameFailed: 'Не удалось переименовать проект',
+    deleteProject: 'Удалить проект',
+    deleteConfirm: 'Нажмите ещё раз: удалить проект и его рендеры',
+    deleteDone: 'Видео-проект удалён. Исходный файл сохранён.',
+    deleteFailed: 'Не удалось удалить проект',
+    undo: 'Отменить',
+    redo: 'Повторить',
+    undoDone: 'Последняя правка отменена.',
+    redoDone: 'Правка повторена.',
+    undoFailed: 'Не удалось отменить правку',
+    redoFailed: 'Не удалось повторить правку',
+    historyHint: 'История правок: резы, настройки, стиль, кадрирование и название проекта.',
+    cropTitle: 'Кадрирование окна',
+    cropX: 'По горизонтали',
+    cropY: 'По вертикали',
+    cropCenter: 'Вернуть центр',
+    cropApply: 'Применить кадрирование',
+    cropSaved: 'Кадрирование сохранено. Оно применится при рендере.',
+    cropFailed: 'Не удалось применить кадрирование',
+    cropUnavailable: 'Для формата «Как в исходнике» смещение окна не нужно: кадр не обрезается.',
+    trackVideo: 'Видео',
+    trackCuts: 'Резы',
+    trackSubs: 'Субтитры',
+    timelineDragHint: 'Тяните блок реза или его края мышью; клик по дорожке перематывает исходник. Изменения обратимы кнопкой «Отменить».',
+    cutUpdated: 'Рез изменён.',
+    cutUpdateFailed: 'Не удалось изменить рез',
+    subtitleTrackEmpty: 'Субтитров пока нет',
+    streamBadge: 'Потоковый предпросмотр (ffmpeg → MSE), память не растёт на весь файл',
+    blobBadge: 'Резервный предпросмотр: файл загружен в память',
+    streamUnavailableHint: 'MSE недоступен для этого кодека — используется запасной режим.',
     wordsCount: 'слов',
     transcriptClickHint: 'Нажмите на реплику, чтобы перейти к этому моменту в исходнике.',
     fullText: 'Весь текст',
@@ -291,6 +335,48 @@ const DICT: { ru: Dict; en: Dict } = {
     loadingPreview: 'Loading preview…',
     retryPreview: 'Retry',
     timelineLabel: 'Source timeline: click to seek',
+    uploadButton: 'Upload a file from this computer',
+    uploading: 'Uploading…',
+    uploadProgress: 'Uploading: {n}%',
+    uploadDone: 'The file was uploaded and imported.',
+    uploadFailed: 'Could not upload the video',
+    uploadNetworkError: 'network error while uploading',
+    uploadHint: 'The file is streamed to the local DSH in chunks and stored in the plugin data directory.',
+    renameProject: 'Rename',
+    renameLabel: 'New video project name',
+    renameSave: 'Save name',
+    renameCancel: 'Cancel',
+    renameDone: 'Project renamed.',
+    renameFailed: 'Could not rename the project',
+    deleteProject: 'Delete project',
+    deleteConfirm: 'Click again to delete the project and its renders',
+    deleteDone: 'Video project deleted. The source file is kept.',
+    deleteFailed: 'Could not delete the project',
+    undo: 'Undo',
+    redo: 'Redo',
+    undoDone: 'Last edit undone.',
+    redoDone: 'Edit redone.',
+    undoFailed: 'Could not undo the edit',
+    redoFailed: 'Could not redo the edit',
+    historyHint: 'Edit history: cuts, settings, style, crop and project title.',
+    cropTitle: 'Crop window',
+    cropX: 'Horizontal',
+    cropY: 'Vertical',
+    cropCenter: 'Reset to center',
+    cropApply: 'Apply crop',
+    cropSaved: 'Crop saved. It will be applied on render.',
+    cropFailed: 'Could not apply crop',
+    cropUnavailable: 'The source format is not cropped, so crop offsets are not needed.',
+    trackVideo: 'Video',
+    trackCuts: 'Cuts',
+    trackSubs: 'Subtitles',
+    timelineDragHint: 'Drag a cut block or its edges; clicking a track seeks the source. Changes can be undone.',
+    cutUpdated: 'Cut changed.',
+    cutUpdateFailed: 'Could not change the cut',
+    subtitleTrackEmpty: 'No subtitles yet',
+    streamBadge: 'Streaming preview (ffmpeg → MSE), memory is not growing to the whole file',
+    blobBadge: 'Fallback preview: the file was loaded into memory',
+    streamUnavailableHint: 'MSE is unavailable for this codec; using fallback mode.',
     wordsCount: 'words',
     transcriptClickHint: 'Click a cue to jump to that moment in the source.',
     fullText: 'Full text',
@@ -419,6 +505,8 @@ interface EditorSettings {
   readonly format: 'source' | 'landscape' | 'vertical' | 'square';
   readonly draft: boolean;
   readonly subtitles: 'off' | 'burn' | 'srt';
+  readonly cropX?: number;
+  readonly cropY?: number;
 }
 
 interface EditorRender {
@@ -473,6 +561,7 @@ interface EditorState {
   readonly activeProjectId: string | null;
   readonly projects: readonly EditorSummary[];
   readonly project: EditorProject | null;
+  readonly history?: { readonly undoCount: number; readonly redoCount: number };
 }
 
 interface EditorEnvelope extends UiEnvelope {
@@ -492,6 +581,7 @@ interface Bridge {
   disableWorkspace(workspaceId: string): Promise<UiEnvelope>;
   getEditor(workspaceId: string, projectId: string): Promise<EditorEnvelope>;
   editorCommand(workspaceId: string, projectId: string, command: string, args: Record<string, unknown>): Promise<EditorEnvelope>;
+  uploadVideo(workspaceId: string, file: File, onProgress: (percent: number) => void): Promise<EditorEnvelope>;
   subscribe(listener: () => void): () => void;
   getProjectState(): ProjectsState;
   refreshProjects(): Promise<void>;
@@ -729,6 +819,26 @@ function createBridge(slots: SlotsLike, t: (key: string) => string): Bridge {
     },
     async editorCommand(workspaceId, projectId, command, args) {
       return (await postUi({ command, workspaceId, ...(projectId !== '' ? { projectId } : {}), args })) as EditorEnvelope;
+    },
+    uploadVideo(workspaceId, file, onProgress) {
+      return new Promise<EditorEnvelope>((resolve) => {
+        const query = new URLSearchParams({ workspaceId, name: file.name });
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${UPLOAD_URL}?${query.toString()}`);
+        xhr.setRequestHeader('content-type', 'application/octet-stream');
+        xhr.setRequestHeader('accept', 'application/json');
+        xhr.responseType = 'json';
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && event.total > 0) onProgress(Math.round((event.loaded / event.total) * 100));
+        };
+        xhr.onerror = () => resolve({ ok: false, error: { message: t('uploadNetworkError') } });
+        xhr.onload = () => {
+          const body = xhr.response as EditorEnvelope | null;
+          if (body !== null && typeof body === 'object') resolve(body);
+          else resolve({ ok: false, error: { message: `HTTP ${xhr.status}` } });
+        };
+        xhr.send(file);
+      });
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -1257,6 +1367,31 @@ const CSS = `
 .dsh-ve-timeline-cut { position: absolute; top: 0; bottom: 0; background: #d9534f; opacity: 0.9; pointer-events: none; }
 .dsh-ve-timeline-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); pointer-events: none; z-index: 2; }
 .dsh-ve-timeline-scale { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dsh-ve-tracks { display: flex; flex-direction: column; gap: 5px; margin: 10px 0 4px; }
+.dsh-ve-track-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.dsh-ve-track-label { flex: 0 0 72px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-track-lane { position: relative; flex: 1 1 auto; height: 28px; overflow: hidden; border-radius: 6px; background: rgba(127, 127, 127, 0.2); border: 1px solid var(--dsw-alias-border-l1); cursor: pointer; user-select: none; }
+.dsh-ve-tl-keep { position: absolute; top: 0; bottom: 0; background: var(--dsw-alias-brand-primary, #4f8cff); opacity: 0.75; pointer-events: none; }
+.dsh-ve-tl-cut { position: absolute; top: 0; bottom: 0; background: #d9534f; opacity: 0.85; pointer-events: none; }
+.dsh-ve-cut-block { position: absolute; top: 3px; bottom: 3px; min-width: 6px; border-radius: 4px; background: #d9534f; border: 1px solid rgba(255, 255, 255, 0.45); cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+.dsh-ve-cut-block:active { cursor: grabbing; }
+.dsh-ve-cut-block-active { background: #ff7b6b; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.4); z-index: 3; }
+.dsh-ve-cut-block-label { font-size: 10px; line-height: 1; color: #fff; pointer-events: none; }
+.dsh-ve-cut-handle { position: absolute; top: 0; bottom: 0; width: 7px; background: rgba(255, 255, 255, 0.65); cursor: ew-resize; touch-action: none; }
+.dsh-ve-cut-handle-left { left: 0; border-radius: 4px 0 0 4px; }
+.dsh-ve-cut-handle-right { right: 0; border-radius: 0 4px 4px 0; }
+.dsh-ve-cue-block { position: absolute; top: 7px; height: 12px; border-radius: 2px; background: var(--dsw-alias-state-success-primary, #3fb950); opacity: 0.85; pointer-events: none; }
+.dsh-ve-track-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--dsw-alias-label-secondary); pointer-events: none; }
+.dsh-ve-track-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; z-index: 4; }
+.dsh-ve-tracks-ruler { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 80px; }
+.dsh-ve-project-actions { margin: 2px 0 10px; }
+.dsh-ve-btn-danger { border-color: #d9534f !important; color: #ff8b83 !important; }
+.dsh-ve-crop { margin: 8px 0 4px; padding: 8px 10px; border-radius: 8px; background: rgba(127, 127, 127, 0.1); border: 1px solid var(--dsw-alias-border-l1); }
+.dsh-ve-crop h4 { margin: 0 0 6px; font-size: 12.5px; }
+.dsh-ve-crop-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; margin: 4px 0; color: var(--dsw-alias-label-primary); }
+.dsh-ve-crop-row input[type='range'] { flex: 1 1 140px; min-width: 80px; }
+.dsh-ve-preview-mode { margin-left: auto; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); font-size: 11px; color: var(--dsw-alias-label-secondary); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-ve-preview-mode-stream { color: var(--dsw-alias-state-success-primary, #3fb950); border-color: currentColor; }
 .dsh-ve-marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
 .dsh-ve-mark { padding: 8px 10px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); display: flex; flex-direction: column; gap: 2px; }
 .dsh-ve-mark-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
@@ -1329,6 +1464,28 @@ function effectiveStyle(project: EditorProject): EditorSubtitleStyle {
   return { fontName: 'Segoe UI', fontSize: 58, marginV: 70, outline: 3, textColor: '#FFFFFF', outlineColor: '#000000', bold: true };
 }
 
+/** Mirrors keepSegments() on the host for live timeline previews during a drag. */
+function computeKeepSegments(duration: number, cuts: readonly EditorCut[]): EditorKeepSegment[] {
+  const sorted = cuts
+    .map((cut) => ({ start: Math.max(0, Math.min(duration, cut.start)), end: Math.max(0, Math.min(duration, cut.end)) }))
+    .filter((cut) => cut.end > cut.start)
+    .toSorted((a, b) => a.start - b.start);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const cut of sorted) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && cut.start <= last.end + 0.0005) last.end = Math.max(last.end, cut.end);
+    else merged.push({ ...cut });
+  }
+  const keep: EditorKeepSegment[] = [];
+  let cursor = 0;
+  for (const cut of merged) {
+    if (cut.start - cursor > 0.001) keep.push({ start: cursor, end: cut.start });
+    cursor = Math.max(cursor, cut.end);
+  }
+  if (duration - cursor > 0.001) keep.push({ start: cursor, end: duration });
+  return keep;
+}
+
 function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentType<Record<string, unknown>> {
   return function VideoEditorView(props: Record<string, unknown>): React.ReactElement {
     const sessionId = typeof props.sessionId === 'string' ? props.sessionId : '';
@@ -1371,7 +1528,20 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
     const [format, setFormat] = React.useState<EditorSettings['format']>('source');
     const [draft, setDraft] = React.useState(true);
     const [subtitles, setSubtitles] = React.useState<EditorSettings['subtitles']>('off');
+    const [cropX, setCropX] = React.useState(0);
+    const [cropY, setCropY] = React.useState(0);
     const [importPath, setImportPath] = React.useState('');
+    const [uploadPercent, setUploadPercent] = React.useState<number | null>(null);
+    const [renaming, setRenaming] = React.useState(false);
+    const [renameValue, setRenameValue] = React.useState('');
+    const [confirmDelete, setConfirmDelete] = React.useState(false);
+    const [previewMode, setPreviewMode] = React.useState<'loading' | 'stream' | 'blob' | 'error'>('loading');
+    const [dragCut, setDragCut] = React.useState<{ index: number; start: number; end: number; mode: 'move' | 'start' | 'end' } | null>(null);
+    const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+    const restartStreamRef = React.useRef<((time: number) => void) | null>(null);
+    const streamingRef = React.useRef(false);
+    const dragCutRef = React.useRef(dragCut);
+    dragCutRef.current = dragCut;
     const videoRef = React.useRef<HTMLVideoElement | null>(null);
     const loadSeqRef = React.useRef(0);
     const pendingSeekRef = React.useRef<number | null>(null);
@@ -1465,7 +1635,9 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
       setFormat(serverSettings.format);
       setDraft(serverSettings.draft);
       setSubtitles(serverSettings.subtitles);
-    }, [project?.id, serverSettings?.format, serverSettings?.draft, serverSettings?.subtitles]);
+      setCropX(serverSettings.cropX ?? 0);
+      setCropY(serverSettings.cropY ?? 0);
+    }, [project?.id, serverSettings?.format, serverSettings?.draft, serverSettings?.subtitles, serverSettings?.cropX, serverSettings?.cropY]);
 
     const applyEnvelope = React.useCallback(
       (envelope: EditorEnvelope, successText?: string, errorPrefix?: string): boolean => {
@@ -1522,6 +1694,9 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
     const mediaUrl = project !== null
       ? `/video-editor/media?workspaceId=${encodeURIComponent(workspaceId)}&projectId=${encodeURIComponent(project.id)}&kind=${effView}&v=${encodeURIComponent(effView === 'output' ? project.lastRender?.id ?? 'none' : 'source')}`
       : '';
+    const streamUrl = project !== null
+      ? `${STREAM_URL}?workspaceId=${encodeURIComponent(workspaceId)}&projectId=${encodeURIComponent(project.id)}&kind=${effView}&v=${encodeURIComponent(effView === 'output' ? project.lastRender?.id ?? 'none' : 'source')}`
+      : '';
     const effectiveDuration = effView === 'output' && project?.lastRender !== null && project?.lastRender !== undefined
       ? project.lastRender.duration
       : (project?.media.duration ?? 0);
@@ -1529,17 +1704,53 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
     const canEdit = effView === 'source' && busy === null && project !== null;
     const effectiveSubtitleStyle = project !== null ? effectiveStyle(project) : null;
 
-    // DSH Desktop serves the app over dsh-app://, where a directly linked MP4
-    // reports an empty seekable range. Buffer the selected local media into a
-    // Blob URL so native controls, cue seeking and range marks work reliably.
+    // Preview tries MSE first: ffmpeg streams fragmented MP4 and the client
+    // keeps only a bounded window in the SourceBuffer. If MSE/codec is not
+    // available, it falls back to the full Blob URL (seekable under dsh-app://).
     React.useEffect(() => {
       let cancelled = false;
-      let objectUrl: string | null = null;
-      setPreviewUrl(null);
-      setVideoError(false);
-      setPreviewLoading(mediaUrl !== '');
-      if (mediaUrl === '') return;
-      void (async () => {
+      let blobObjectUrl: string | null = null;
+      let mediaSourceUrl: string | null = null;
+      let activeController: AbortController | null = null;
+      let activeMediaSource: MediaSource | null = null;
+      let activeSourceBuffer: SourceBuffer | null = null;
+      let detachSeeking: (() => void) | null = null;
+      let fallbackStarted = false;
+      let epoch = 0;
+      let restarting = false;
+      const video = videoRef.current;
+      const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+      const isBuffered = (target: number): boolean => {
+        const v = videoRef.current;
+        if (v === null) return false;
+        try {
+          const ranges = v.buffered;
+          for (let i = 0; i < ranges.length; i += 1) {
+            if (target >= ranges.start(i) + 0.05 && target <= ranges.end(i) - 0.15) return true;
+          }
+        } catch { /* ignore */ }
+        return false;
+      };
+      const waitForUpdate = (sb: SourceBuffer): Promise<void> => new Promise((resolve, reject) => {
+        const ok = (): void => { cleanup(); resolve(); };
+        const bad = (): void => { cleanup(); reject(new Error('SourceBuffer error')); };
+        const cleanup = (): void => { sb.removeEventListener('updateend', ok); sb.removeEventListener('error', bad); };
+        sb.addEventListener('updateend', ok);
+        sb.addEventListener('error', bad);
+      });
+      const loadBlobFallback = async (): Promise<void> => {
+        if (fallbackStarted || cancelled) return;
+        fallbackStarted = true;
+        epoch += 1;
+        streamingRef.current = false;
+        restartStreamRef.current = null;
+        if (activeController !== null) { activeController.abort(); activeController = null; }
+        detachSeeking?.(); detachSeeking = null;
+        activeSourceBuffer = null;
+        activeMediaSource = null;
+        setPreviewUrl(null);
+        setPreviewMode('loading');
+        setPreviewLoading(true);
         try {
           const response = await fetch(mediaUrl, {
             method: 'GET',
@@ -1549,20 +1760,175 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const blob = await response.blob();
           if (cancelled) return;
-          objectUrl = URL.createObjectURL(blob);
-          setPreviewUrl(objectUrl);
+          blobObjectUrl = URL.createObjectURL(blob);
+          setPreviewUrl(blobObjectUrl);
+          setPreviewMode('blob');
           setPreviewLoading(false);
         } catch {
           if (cancelled) return;
+          setPreviewMode('error');
           setPreviewLoading(false);
           setVideoError(true);
         }
-      })();
+      };
+      const startStream = async (startAt: number): Promise<void> => {
+        if (cancelled || fallbackStarted || streamUrl === '') return;
+        const myEpoch = ++epoch;
+        if (activeController !== null) activeController.abort();
+        const controller = new AbortController();
+        activeController = controller;
+        restarting = true;
+        streamingRef.current = true;
+        setPreviewMode('stream');
+        setPreviewLoading(true);
+        try {
+          const response = await fetch(`${streamUrl}&start=${startAt.toFixed(3)}`, {
+            method: 'GET',
+            credentials: 'same-origin',
+            signal: controller.signal,
+            headers: { accept: 'video/mp4' },
+          });
+          if (!response.ok || response.body === null) throw new Error(`HTTP ${response.status}`);
+          const mime = response.headers.get('x-mse-mime') ?? '';
+          const targetVideo = videoRef.current;
+          if (targetVideo === null || typeof MediaSource === 'undefined' || mime === '' || !MediaSource.isTypeSupported(mime)) {
+            try { void response.body.cancel(); } catch { /* ignore */ }
+            throw new Error('MSE_UNSUPPORTED');
+          }
+          detachSeeking?.(); detachSeeking = null;
+          if (mediaSourceUrl !== null) { try { URL.revokeObjectURL(mediaSourceUrl); } catch { /* ignore */ } }
+          const ms = new MediaSource();
+          activeMediaSource = ms;
+          mediaSourceUrl = URL.createObjectURL(ms);
+          const sourceBufferReady = new Promise<SourceBuffer>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('MSE open timeout')), 8000);
+            ms.addEventListener('sourceopen', () => {
+              clearTimeout(timer);
+              try {
+                if (Number.isFinite(effectiveDuration) && effectiveDuration > 0) ms.duration = effectiveDuration;
+                const sb = ms.addSourceBuffer(mime);
+                activeSourceBuffer = sb;
+                resolve(sb);
+              } catch (error) { reject(error); }
+            }, { once: true });
+          });
+          targetVideo.src = mediaSourceUrl;
+          targetVideo.load();
+          const sb = await sourceBufferReady;
+          if (cancelled || myEpoch !== epoch) return;
+          sb.timestampOffset = startAt;
+          const onSeeking = (): void => {
+            const current = videoRef.current;
+            if (current === null || !streamingRef.current || restarting || fallbackStarted || cancelled) return;
+            const target = current.currentTime;
+            if (!isBuffered(target) && Math.abs(target - startAt) > 0.25) {
+              void startStream(target);
+            }
+          };
+          targetVideo.addEventListener('seeking', onSeeking);
+          detachSeeking = () => targetVideo.removeEventListener('seeking', onSeeking);
+          restartStreamRef.current = (time: number): void => { void startStream(Math.max(0, time)); };
+          const reader = response.body.getReader();
+          let firstChunk = true;
+          let lastAheadRelease = Date.now();
+          while (!cancelled && !controller.signal.aborted && myEpoch === epoch) {
+            const chunk = await reader.read();
+            if (chunk.done || chunk.value === undefined) break;
+            if (myEpoch !== epoch) break;
+            const value = chunk.value;
+            if (value.byteLength === 0) continue;
+            const update = waitForUpdate(sb);
+            try {
+              sb.appendBuffer(value);
+            } catch (error) {
+              const name = error instanceof DOMException ? error.name : '';
+              if (name === 'QuotaExceededError') {
+                const v = videoRef.current;
+                const ranges = sb.buffered;
+                if (v !== null && ranges.length > 0) {
+                  const end = Math.min(v.currentTime - 5, ranges.end(ranges.length - 1));
+                  if (end > ranges.start(0)) {
+                    const ev = waitForUpdate(sb);
+                    sb.remove(ranges.start(0), end);
+                    await ev;
+                    const retry = waitForUpdate(sb);
+                    sb.appendBuffer(value);
+                    await retry;
+                  } else throw error;
+                } else throw error;
+              } else throw error;
+            }
+            await update;
+            if (cancelled || myEpoch !== epoch) break;
+            if (firstChunk) {
+              firstChunk = false;
+              setPreviewLoading(false);
+              try {
+                if (Math.abs(targetVideo.currentTime - startAt) > 0.3) targetVideo.currentTime = startAt;
+              } catch { /* seek after fragment arrives */ }
+              restarting = false;
+            }
+            // Backpressure: fetch/ffmpeg may only run ~40 seconds ahead of playback.
+            for (;;) {
+              if (cancelled || controller.signal.aborted || myEpoch !== epoch) break;
+              const v = videoRef.current;
+              if (v === null || sb.buffered.length === 0) break;
+              const end = sb.buffered.end(sb.buffered.length - 1);
+              const ahead = end - v.currentTime;
+              if (ahead <= 40) break;
+              if (Date.now() - lastAheadRelease > 4000) {
+                try { if (v.paused) targetVideo.currentTime = v.currentTime; } catch { /* ignore */ }
+                lastAheadRelease = Date.now();
+              }
+              await sleep(250);
+            }
+            // Evict long-played history so memory stays bounded for hours-long files.
+            try {
+              const v = videoRef.current;
+              if (v !== null && sb.buffered.length > 0) {
+                const start = sb.buffered.start(0);
+                const end = sb.buffered.end(sb.buffered.length - 1);
+                if (end - start > 120 && v.currentTime - start > 60) {
+                  const removeEnd = Math.min(v.currentTime - 30, end);
+                  if (removeEnd - start > 1) {
+                    const ev = waitForUpdate(sb);
+                    sb.remove(start, removeEnd);
+                    await ev;
+                  }
+                }
+              }
+            } catch { /* eviction is best-effort */ }
+          }
+          if (!cancelled && myEpoch === epoch && activeMediaSource !== null && activeMediaSource.readyState === 'open') {
+            try { activeMediaSource.endOfStream(); } catch { /* already closed */ }
+          }
+        } catch (error) {
+          if (cancelled || myEpoch !== epoch || controller.signal.aborted) return;
+          if (error instanceof DOMException && error.name === 'AbortError') return;
+          void loadBlobFallback();
+        } finally {
+          restarting = false;
+        }
+      };
+      setPreviewUrl(null);
+      setVideoError(false);
+      setPreviewMode('loading');
+      setPreviewLoading(mediaUrl !== '');
+      streamingRef.current = false;
+      restartStreamRef.current = null;
+      if (mediaUrl === '') return;
+      void startStream(0);
       return () => {
         cancelled = true;
-        if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
+        epoch += 1;
+        if (activeController !== null) activeController.abort();
+        detachSeeking?.();
+        streamingRef.current = false;
+        restartStreamRef.current = null;
+        if (mediaSourceUrl !== null) URL.revokeObjectURL(mediaSourceUrl);
+        if (blobObjectUrl !== null) URL.revokeObjectURL(blobObjectUrl);
       };
-    }, [mediaUrl, previewAttempt]);
+    }, [mediaUrl, streamUrl, previewAttempt, effectiveDuration]);
 
     const switchView = (next: 'source' | 'output'): void => {
       if (project === null) return;
@@ -1586,6 +1952,20 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
       }
       const video = videoRef.current;
       if (video !== null) {
+        if (streamingRef.current && restartStreamRef.current !== null) {
+          let available = false;
+          try {
+            const ranges = video.buffered;
+            for (let i = 0; i < ranges.length; i += 1) {
+              if (target >= ranges.start(i) + 0.05 && target <= ranges.end(i) - 0.2) available = true;
+            }
+          } catch { /* ignore */ }
+          if (!available) {
+            restartStreamRef.current(target);
+            setCurrentTime(target);
+            return;
+          }
+        }
         try {
           video.currentTime = target;
         } catch {
@@ -1700,7 +2080,7 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
       setBusy('render');
       setNotice(null);
       try {
-        const envelope = await bridge.editorCommand(workspaceId, projectId, 'render', { format, draft, subtitles });
+        const envelope = await bridge.editorCommand(workspaceId, projectId, 'render', { format, draft, subtitles, cropX, cropY });
         if (envelope.ok === true && isEditorState(envelope.editor)) {
           applyEditorState(envelope.editor);
           setViewSource('output');
@@ -1751,6 +2131,127 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
       }
     };
 
+    const runUpload = async (file: File): Promise<void> => {
+      if (busy !== null || workspaceId === '') return;
+      setBusy('upload');
+      setUploadPercent(0);
+      setNotice({ tone: 'info', text: t('uploadProgress').replace('{n}', '0') });
+      try {
+        const envelope = await bridge.uploadVideo(workspaceId, file, (percent) => {
+          setUploadPercent(percent);
+          setNotice({ tone: 'info', text: t('uploadProgress').replace('{n}', String(percent)) });
+        });
+        if (envelope.ok === true && isEditorState(envelope.editor)) {
+          applyEditorState(envelope.editor, t('uploadDone'));
+        } else {
+          setNotice({ tone: 'error', text: `${t('uploadFailed')}: ${envelope.error?.message ?? t('unknownError')}` });
+        }
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('uploadFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+        setUploadPercent(null);
+      }
+    };
+
+    const submitRename = async (): Promise<void> => {
+      if (busy !== null || project === null) return;
+      const value = renameValue.trim();
+      if (value === '') {
+        setNotice({ tone: 'error', text: t('renameFailed') });
+        return;
+      }
+      setBusy('project_rename');
+      setNotice(null);
+      try {
+        const envelope = await bridge.editorCommand(workspaceId, projectId, 'project_rename', { title: value });
+        if (applyEnvelope(envelope, t('renameDone'), t('renameFailed'))) setRenaming(false);
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('renameFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+      }
+    };
+
+    const deleteCurrentProject = async (): Promise<void> => {
+      if (busy !== null || project === null) return;
+      if (!confirmDelete) {
+        setConfirmDelete(true);
+        setNotice({ tone: 'info', text: t('deleteConfirm') });
+        return;
+      }
+      setConfirmDelete(false);
+      setBusy('project_delete');
+      setNotice(null);
+      try {
+        const envelope = await bridge.editorCommand(workspaceId, projectId, 'project_delete', {});
+        if (envelope.ok === true && isEditorState(envelope.editor)) {
+          applyEditorState(envelope.editor, t('deleteDone'));
+          setRenaming(false);
+        } else {
+          setNotice({ tone: 'error', text: `${t('deleteFailed')}: ${envelope.error?.message ?? t('unknownError')}` });
+        }
+      } catch (error) {
+        setNotice({ tone: 'error', text: `${t('deleteFailed')}: ${error instanceof Error ? error.message : String(error)}` });
+      } finally {
+        setBusy(null);
+      }
+    };
+
+    const applyCrop = async (): Promise<void> => {
+      await runCommand('style_set', { format, draft, subtitles, cropX, cropY }, t('cropSaved'), t('cropFailed'));
+    };
+
+    const beginCutDrag = (event: React.PointerEvent<HTMLElement>, index: number, mode: 'move' | 'start' | 'end'): void => {
+      if (!canEdit || project === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const lane = event.currentTarget.closest('.dsh-ve-cut-lane') as HTMLElement | null;
+      if (lane === null) return;
+      const width = lane.getBoundingClientRect().width;
+      const originX = event.clientX;
+      const cut = project.cuts[index];
+      if (cut === undefined || width <= 0) return;
+      const duration = project.media.duration;
+      let latest = { start: cut.start, end: cut.end };
+      const applyDelta = (clientX: number): { start: number; end: number } => {
+        const delta = ((clientX - originX) / width) * duration;
+        const minLen = 0.05;
+        if (mode === 'move') {
+          const len = cut.end - cut.start;
+          const start = Math.max(0, Math.min(duration - len, cut.start + delta));
+          return { start: Math.round(start * 1000) / 1000, end: Math.round((start + len) * 1000) / 1000 };
+        }
+        if (mode === 'start') {
+          const start = Math.max(0, Math.min(cut.end - minLen, cut.start + delta));
+          return { start: Math.round(start * 1000) / 1000, end: cut.end };
+        }
+        const end = Math.max(cut.start + minLen, Math.min(duration, cut.end + delta));
+        return { start: cut.start, end: Math.round(end * 1000) / 1000 };
+      };
+      const onMove = (moveEvent: PointerEvent): void => {
+        latest = applyDelta(moveEvent.clientX);
+        setDragCut({ index, mode, ...latest });
+      };
+      const finish = (): void => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        setDragCut(null);
+      };
+      const onUp = (): void => {
+        finish();
+        if (Math.abs(latest.start - cut.start) > 0.004 || Math.abs(latest.end - cut.end) > 0.004) {
+          void runCommand('cut_update', { index: index + 1, start: latest.start, end: latest.end }, t('cutUpdated'), t('cutUpdateFailed'));
+        }
+      };
+      const onCancel = (): void => { finish(); };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      setDragCut({ index, mode, start: cut.start, end: cut.end });
+    };
+
     const switchProject = (nextId: string): void => {
       if (busy !== null || nextId === projectId) return;
       loadSeqRef.current += 1;
@@ -1765,6 +2266,8 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
       setViewSource('source');
       setCurrentTime(0);
       setVideoError(false);
+      setRenaming(false);
+      setConfirmDelete(false);
       pendingSeekRef.current = null;
       void load(nextId);
     };
@@ -1778,6 +2281,30 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
     const metaLine = project !== null
       ? `${formatClock(project.media.duration)} · ${project.media.width}×${project.media.height} · ${project.media.fps > 0 ? `${Number.isInteger(project.media.fps) ? project.media.fps : project.media.fps.toFixed(1)} fps · ` : ''}${project.media.hasAudio ? t('withAudio') : t('noAudio')}`
       : '';
+
+    React.useEffect(() => {
+      const onKey = (event: KeyboardEvent): void => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
+        const target = event.target as HTMLElement | null;
+        if (target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+        if (busy !== null || editor === null || project === null) return;
+        const redo = event.shiftKey;
+        const count = redo ? (editor.history?.redoCount ?? 0) : (editor.history?.undoCount ?? 0);
+        if (count === 0) return;
+        event.preventDefault();
+        void runCommand(redo ? 'redo' : 'undo', {}, redo ? t('redoDone') : t('undoDone'), redo ? t('redoFailed') : t('undoFailed'));
+      };
+      window.addEventListener('keydown', onKey);
+      return () => window.removeEventListener('keydown', onKey);
+    });
+
+    const displayCuts: readonly EditorCut[] = project !== null && dragCut !== null
+      ? project.cuts.map((cut, index) => index === dragCut.index ? { ...cut, start: dragCut.start, end: dragCut.end } : cut)
+      : (project?.cuts ?? []);
+    const displayKeep = project !== null ? computeKeepSegments(project.media.duration, displayCuts) : [];
+    const displayKeepDuration = displayKeep.reduce((sum, segment) => sum + (segment.end - segment.start), 0);
+    const historyUndo = editor?.history?.undoCount ?? 0;
+    const historyRedo = editor?.history?.redoCount ?? 0;
 
     return (
       <div className="dsh-ve-root">
@@ -1832,6 +2359,20 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
             </p>
           ) : null}
 
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/*,.mkv,.mov,.webm,.m4v"
+            style={{ display: 'none' }}
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file !== undefined) void runUpload(file);
+            }}
+          />
+
           {editor === null ? (
             loadStatus === 'loading' ? (
               <section className="dsh-ve-card">
@@ -1883,14 +2424,36 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
                 >
                   {busy === 'import' ? t('importing') : t('importAction')}
                 </button>
+                <button
+                  type="button"
+                  className="dsh-ve-btn"
+                  disabled={busy !== null || workspaceId === ''}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {busy === 'upload' ? t('uploading') : t('uploadButton')}
+                </button>
               </div>
+              <p className="dsh-ve-note">{t('uploadHint')}</p>
             </section>
           ) : (
             <>
               <div className="dsh-ve-toolbar">
                 <div className="dsh-ve-toolbar-project">
                   <span className="dsh-ve-toolbar-label">{t('projectLabel')}</span>
-                  {editor.projects.length > 1 ? (
+                  {renaming ? (
+                    <input
+                      type="text"
+                      className="dsh-ve-select dsh-ve-toolbar-select"
+                      value={renameValue}
+                      aria-label={t('renameLabel')}
+                      disabled={busy !== null}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') { event.preventDefault(); void submitRename(); }
+                        if (event.key === 'Escape') setRenaming(false);
+                      }}
+                    />
+                  ) : editor.projects.length > 1 ? (
                     <select
                       className="dsh-ve-select dsh-ve-toolbar-select"
                       value={project.id}
@@ -1909,6 +2472,65 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
                   )}
                 </div>
                 <span className="dsh-ve-meta">{metaLine}</span>
+              </div>
+              <div className="dsh-ve-btn-row dsh-ve-project-actions">
+                {renaming ? (
+                  <>
+                    <button type="button" className="dsh-ve-btn dsh-ve-btn-small dsh-ve-btn-primary" disabled={busy !== null || renameValue.trim() === ''} onClick={() => void submitRename()}>
+                      {t('renameSave')}
+                    </button>
+                    <button type="button" className="dsh-ve-btn dsh-ve-btn-small" disabled={busy !== null} onClick={() => setRenaming(false)}>
+                      {t('renameCancel')}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="dsh-ve-btn dsh-ve-btn-small"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setRenameValue(project.title);
+                      setRenaming(true);
+                      setConfirmDelete(false);
+                    }}
+                  >
+                    {t('renameProject')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={confirmDelete ? 'dsh-ve-btn dsh-ve-btn-small dsh-ve-btn-danger' : 'dsh-ve-btn dsh-ve-btn-small'}
+                  disabled={busy !== null}
+                  onClick={() => void deleteCurrentProject()}
+                >
+                  {confirmDelete ? t('deleteConfirm') : t('deleteProject')}
+                </button>
+                <button
+                  type="button"
+                  className="dsh-ve-btn dsh-ve-btn-small"
+                  disabled={busy !== null || historyUndo === 0}
+                  title={t('historyHint')}
+                  onClick={() => void runCommand('undo', {}, t('undoDone'), t('undoFailed'))}
+                >
+                  {t('undo')}
+                </button>
+                <button
+                  type="button"
+                  className="dsh-ve-btn dsh-ve-btn-small"
+                  disabled={busy !== null || historyRedo === 0}
+                  title={t('historyHint')}
+                  onClick={() => void runCommand('redo', {}, t('redoDone'), t('redoFailed'))}
+                >
+                  {t('redo')}
+                </button>
+                <button
+                  type="button"
+                  className="dsh-ve-btn dsh-ve-btn-small"
+                  disabled={busy !== null}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {busy === 'upload' ? t('uploading') : t('uploadButton')}
+                </button>
               </div>
               <div className="dsh-ve-source-line">
                 <span className="dsh-ve-meta">{t('sourcePath')}</span>
@@ -1973,52 +2595,126 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
                     </div>
                     <div className="dsh-ve-time-row">
                       <span className="dsh-ve-mono">{`${formatClock(currentTime)} / ${formatClock(effectiveDuration)}`}</span>
+                      {previewMode === 'stream' || previewMode === 'blob' ? (
+                        <span className={`dsh-ve-preview-mode ${previewMode === 'stream' ? 'dsh-ve-preview-mode-stream' : ''}`}>
+                          {previewMode === 'stream' ? t('streamBadge') : t('blobBadge')}
+                        </span>
+                      ) : null}
                       <span className="dsh-ve-meta">{effView === 'source' ? t('viewSource') : t('viewOutput')}</span>
                     </div>
-                    <button
-                      type="button"
-                      className="dsh-ve-timeline"
-                      disabled={effView !== 'source' || project.media.duration <= 0}
-                      aria-label={t('timelineLabel')}
-                      title={t('timelineLabel')}
-                      onClick={(event) => {
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
-                        seekTo(Math.max(0, Math.min(1, ratio)) * project.media.duration);
-                      }}
-                    >
-                      {project.keepSegments.map((segment, index) => (
-                        <span
-                          key={`keep-${index}`}
-                          className="dsh-ve-timeline-keep"
-                          style={{
-                            left: `${(segment.start / project.media.duration) * 100}%`,
-                            width: `${((segment.end - segment.start) / project.media.duration) * 100}%`,
+                    <div className="dsh-ve-tracks" aria-label={t('timelineLabel')}>
+                      <div className="dsh-ve-track-row">
+                        <span className="dsh-ve-track-label">{t('trackVideo')}</span>
+                        <div
+                          className="dsh-ve-track-lane dsh-ve-video-lane"
+                          onClick={(event) => {
+                            if (effView !== 'source') return;
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
+                            seekTo(Math.max(0, Math.min(1, ratio)) * project.media.duration);
                           }}
-                        />
-                      ))}
-                      {project.cuts.map((cut) => (
-                        <span
-                          key={`cut-${cut.id}`}
-                          className="dsh-ve-timeline-cut"
-                          style={{
-                            left: `${(cut.start / project.media.duration) * 100}%`,
-                            width: `${((cut.end - cut.start) / project.media.duration) * 100}%`,
+                        >
+                          {displayKeep.map((segment, index) => (
+                            <span
+                              key={`keep-${index}`}
+                              className="dsh-ve-tl-keep"
+                              style={{
+                                left: `${(segment.start / project.media.duration) * 100}%`,
+                                width: `${((segment.end - segment.start) / project.media.duration) * 100}%`,
+                              }}
+                            />
+                          ))}
+                          {displayCuts.map((cut) => (
+                            <span
+                              key={`cut-${cut.id}`}
+                              className="dsh-ve-tl-cut"
+                              style={{
+                                left: `${(cut.start / project.media.duration) * 100}%`,
+                                width: `${((cut.end - cut.start) / project.media.duration) * 100}%`,
+                              }}
+                            />
+                          ))}
+                          {effView === 'source' ? (
+                            <span className="dsh-ve-track-playhead" style={{ left: `${Math.max(0, Math.min(1, currentTime / project.media.duration)) * 100}%` }} />
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="dsh-ve-track-row">
+                        <span className="dsh-ve-track-label">{t('trackCuts')}</span>
+                        <div
+                          className="dsh-ve-track-lane dsh-ve-cut-lane"
+                          onClick={(event) => {
+                            if (effView !== 'source') return;
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
+                            seekTo(Math.max(0, Math.min(1, ratio)) * project.media.duration);
                           }}
-                        />
-                      ))}
-                      {effView === 'source' ? (
-                        <span
-                          className="dsh-ve-timeline-head"
-                          style={{
-                            left: `${Math.max(0, Math.min(1, currentTime / project.media.duration)) * 100}%`,
+                        >
+                          {displayCuts.map((cut, index) => (
+                            <span
+                              key={cut.id}
+                              className={dragCut?.index === index ? 'dsh-ve-cut-block dsh-ve-cut-block-active' : 'dsh-ve-cut-block'}
+                              style={{
+                                left: `${(cut.start / project.media.duration) * 100}%`,
+                                width: `${((cut.end - cut.start) / project.media.duration) * 100}%`,
+                              }}
+                              title={`${formatClock(cut.start)} – ${formatClock(cut.end)}`}
+                              onPointerDown={(event) => beginCutDrag(event, index, 'move')}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <span
+                                className="dsh-ve-cut-handle dsh-ve-cut-handle-left"
+                                aria-hidden="true"
+                                onPointerDown={(event) => beginCutDrag(event, index, 'start')}
+                              />
+                              <span className="dsh-ve-cut-block-label">{index + 1}</span>
+                              <span
+                                className="dsh-ve-cut-handle dsh-ve-cut-handle-right"
+                                aria-hidden="true"
+                                onPointerDown={(event) => beginCutDrag(event, index, 'end')}
+                              />
+                            </span>
+                          ))}
+                          {effView === 'source' ? (
+                            <span className="dsh-ve-track-playhead" style={{ left: `${Math.max(0, Math.min(1, currentTime / project.media.duration)) * 100}%` }} />
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="dsh-ve-track-row">
+                        <span className="dsh-ve-track-label">{t('trackSubs')}</span>
+                        <div
+                          className="dsh-ve-track-lane dsh-ve-subs-lane"
+                          onClick={(event) => {
+                            if (effView !== 'source') return;
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
+                            seekTo(Math.max(0, Math.min(1, ratio)) * project.media.duration);
                           }}
-                        />
-                      ) : null}
-                    </button>
-                    <div className="dsh-ve-timeline-scale dsh-ve-meta">
+                        >
+                          {project.transcript === null || project.transcript.cues.length === 0 ? (
+                            <span className="dsh-ve-track-empty">{t('subtitleTrackEmpty')}</span>
+                          ) : (
+                            project.transcript.cues.map((cue, index) => (
+                              <span
+                                key={index}
+                                className="dsh-ve-cue-block"
+                                style={{
+                                  left: `${(cue.start / project.media.duration) * 100}%`,
+                                  width: `${Math.max(0.25, ((cue.end - cue.start) / project.media.duration) * 100)}%`,
+                                }}
+                                title={`${formatClock(cue.start)} · ${cue.text.replace(/\n/g, ' ')}`}
+                              />
+                            ))
+                          )}
+                          {effView === 'source' ? (
+                            <span className="dsh-ve-track-playhead" style={{ left: `${Math.max(0, Math.min(1, currentTime / project.media.duration)) * 100}%` }} />
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="dsh-ve-tracks-ruler dsh-ve-meta">
                       <span>0:00</span>
-                      <span>{project.cuts.length > 0 ? `${t('cutsLabel')}: ${project.cuts.length}` : t('noCuts')}</span>
+                      <span>{`${t('trackCuts')}: ${displayCuts.length} · ${t('keepSummary')}: ${formatClock(displayKeepDuration)}`}</span>
                       <span>{formatClock(project.media.duration)}</span>
                     </div>
                     {videoError ? (
@@ -2198,6 +2894,57 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
                         <option value="square">{t('formatSquare')}</option>
                       </select>
                     </label>
+                    <div className="dsh-ve-crop">
+                      <h4>{t('cropTitle')}</h4>
+                      {format === 'source' ? (
+                        <p className="dsh-ve-note">{t('cropUnavailable')}</p>
+                      ) : (
+                        <>
+                          <label className="dsh-ve-crop-row">
+                            <span>{`${t('cropX')}: ${cropX > 0 ? '+' : ''}${cropX}%`}</span>
+                            <input
+                              type="range"
+                              min={-50}
+                              max={50}
+                              step={1}
+                              value={cropX}
+                              disabled={busy !== null}
+                              onChange={(event) => setCropX(Number(event.target.value))}
+                            />
+                          </label>
+                          <label className="dsh-ve-crop-row">
+                            <span>{`${t('cropY')}: ${cropY > 0 ? '+' : ''}${cropY}%`}</span>
+                            <input
+                              type="range"
+                              min={-50}
+                              max={50}
+                              step={1}
+                              value={cropY}
+                              disabled={busy !== null}
+                              onChange={(event) => setCropY(Number(event.target.value))}
+                            />
+                          </label>
+                          <div className="dsh-ve-btn-row">
+                            <button
+                              type="button"
+                              className="dsh-ve-btn dsh-ve-btn-small"
+                              disabled={busy !== null}
+                              onClick={() => void applyCrop()}
+                            >
+                              {t('cropApply')}
+                            </button>
+                            <button
+                              type="button"
+                              className="dsh-ve-btn dsh-ve-btn-small"
+                              disabled={busy !== null || (cropX === 0 && cropY === 0)}
+                              onClick={() => { setCropX(0); setCropY(0); }}
+                            >
+                              {t('cropCenter')}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
                     <label className="dsh-ve-check">
                       <input
                         type="checkbox"

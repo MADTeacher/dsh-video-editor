@@ -23,6 +23,10 @@ export interface MediaInfo {
   readonly videoCodec: string;
   readonly audioCodec: string | null;
   readonly size: number;
+  /** H.264 profile name from ffprobe (for MSE codec strings). */
+  readonly videoProfile?: string;
+  /** H.264 level multiplied by 10 (e.g. 40 for level 4.0). */
+  readonly videoLevel?: number;
 }
 
 function isFile(candidate: string): boolean {
@@ -236,6 +240,7 @@ export async function probeMedia(ffprobe: string, file: string, timeoutMs = 30_0
     throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'не удалось определить длительность или разрешение видео');
   }
   const size = Number(parsed.format?.size ?? 0);
+  const levelRaw = Number(video.level ?? 0);
   return {
     duration: Math.round(duration * 1000) / 1000,
     width: Math.round(width),
@@ -245,6 +250,8 @@ export async function probeMedia(ffprobe: string, file: string, timeoutMs = 30_0
     videoCodec: typeof video.codec_name === 'string' ? video.codec_name : '',
     audioCodec: audio !== undefined && typeof audio.codec_name === 'string' ? audio.codec_name : null,
     size: Number.isFinite(size) ? size : 0,
+    ...(typeof video.profile === 'string' ? { videoProfile: video.profile } : {}),
+    ...(Number.isFinite(levelRaw) && levelRaw > 0 ? { videoLevel: levelRaw } : {}),
   };
 }
 

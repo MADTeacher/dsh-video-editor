@@ -5,7 +5,9 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -52,6 +54,10 @@ export interface RenderSettings {
   readonly format: RenderFormat;
   readonly draft: boolean;
   readonly subtitles: SubtitlesMode;
+  /** Horizontal crop window offset in percent of the available crop span (-50…50). */
+  readonly cropX: number;
+  /** Vertical crop window offset in percent of the available crop span (-50…50). */
+  readonly cropY: number;
 }
 
 export interface TranscriptData {
@@ -76,6 +82,8 @@ export interface RenderRecord {
   readonly duration: number;
   readonly size: number;
   readonly cuts: number;
+  readonly cropX?: number;
+  readonly cropY?: number;
 }
 
 export interface EditProject {
@@ -135,6 +143,73 @@ export interface EditorState {
   readonly activeProjectId: string | null;
   readonly projects: readonly ProjectSummary[];
   readonly project: PublicProject | null;
+  readonly history: { readonly undoCount: number; readonly redoCount: number };
+}
+
+interface HistorySnapshot {
+  readonly title: string;
+  readonly cuts: readonly EditCut[];
+  readonly settings: RenderSettings;
+  readonly style: SubtitleStyle | null;
+}
+
+interface HistoryFile {
+  version: 1;
+  past: HistorySnapshot[];
+  future: HistorySnapshot[];
+}
+
+const HISTORY_LIMIT = 50;
+
+function clampCrop(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.max(-50, Math.min(50, value)) * 10) / 10 : 0;
+}
+
+function normalizeSettings(raw: unknown): RenderSettings {
+  const record = isRecord(raw) ? raw : {};
+  const format = ['source', 'landscape', 'vertical', 'square'].includes(String(record.format))
+    ? (record.format as RenderFormat)
+    : 'source';
+  const subtitles = ['off', 'burn', 'srt'].includes(String(record.subtitles))
+    ? (record.subtitles as SubtitlesMode)
+    : 'off';
+  return {
+    format,
+    draft: record.draft !== false,
+    subtitles,
+    cropX: clampCrop(record.cropX),
+    cropY: clampCrop(record.cropY),
+  };
+}
+
+function snapshotOf(project: EditProject): HistorySnapshot {
+  return {
+    title: project.title,
+    cuts: project.cuts.map((cut) => ({ ...cut })),
+    settings: { ...normalizeSettings(project.settings) },
+    style: project.style === null ? null : { ...project.style },
+  };
+}
+
+function sameSnapshot(a: HistorySnapshot, b: HistorySnapshot): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Builds the MSE MIME string for an H.264/AAC stream, or null when H.264 must be transcoded. */
+function mseH264Mime(media: MediaInfo): string | null {
+  const profiles: Record<string, number> = {
+    'Constrained Baseline': 0x42,
+    Baseline: 0x42,
+    Main: 0x4d,
+    High: 0x64,
+  };
+  const profile = media.videoCodec === 'h264' && typeof media.videoProfile === 'string' ? profiles[media.videoProfile] : undefined;
+  if (profile === undefined) return null;
+  const level = typeof media.videoLevel === 'number' && media.videoLevel > 0 ? Math.round(media.videoLevel) : 40;
+  const hex = (value: number): string => value.toString(16).toUpperCase().padStart(2, '0');
+  const constraints = profile === 0x42 ? 'E0' : '00';
+  const video = `avc1.${hex(profile)}${constraints}${hex(Math.max(10, Math.min(62, level)))}`;
+  return `video/mp4; codecs="${video}${media.hasAudio ? ',mp4a.40.2' : ''}"`;
 }
 
 function nowIso(): string {
@@ -363,13 +438,92 @@ export class VideoEditorEngine {
     atomicWriteJson(this.projectFile(workspaceId, project.id), project);
   }
 
+  private historyPath(workspaceId: string, projectId: string): string {
+    return join(this.projectDir(workspaceId, projectId), 'history.json');
+  }
+
+  private readHistory(workspaceId: string, projectId: string): HistoryFile {
+    try {
+      const path = this.historyPath(workspaceId, projectId);
+      if (!existsSync(path)) return { version: 1, past: [], future: [] };
+      const parsed = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+      if (!isRecord(parsed)) return { version: 1, past: [], future: [] };
+      const snapshots = (value: unknown): HistorySnapshot[] => {
+        if (!Array.isArray(value)) return [];
+        return value.filter((item): item is HistorySnapshot =>
+          isRecord(item) && typeof item.title === 'string' && Array.isArray(item.cuts)).map((item) => ({
+          title: item.title,
+          cuts: item.cuts as EditCut[],
+          settings: normalizeSettings(item.settings),
+          style: (item.style ?? null) as SubtitleStyle | null,
+        }));
+      };
+      return { version: 1, past: snapshots(parsed.past), future: snapshots(parsed.future) };
+    } catch {
+      return { version: 1, past: [], future: [] };
+    }
+  }
+
+  private writeHistory(workspaceId: string, projectId: string, history: HistoryFile): void {
+    atomicWriteJson(this.historyPath(workspaceId, projectId), history);
+  }
+
+  /** Records the current editable state before a mutation (for undo). */
+  private pushHistory(workspaceId: string, project: EditProject): void {
+    const history = this.readHistory(workspaceId, project.id);
+    history.past.push(snapshotOf(project));
+    if (history.past.length > HISTORY_LIMIT) history.past.splice(0, history.past.length - HISTORY_LIMIT);
+    history.future = [];
+    this.writeHistory(workspaceId, project.id, history);
+  }
+
+  /** Applies a snapshot to the project; returns the updated project. */
+  private applySnapshot(workspaceId: string, project: EditProject, snapshot: HistorySnapshot, history: HistoryFile, direction: 'undo' | 'redo'): EditProject {
+    const inverse = snapshotOf(project);
+    if (direction === 'undo') {
+      history.future.push(inverse);
+      history.past.pop();
+    } else {
+      history.past.push(inverse);
+      history.future.pop();
+    }
+    const next: EditProject = {
+      ...project,
+      updatedAt: nowIso(),
+      title: snapshot.title,
+      cuts: snapshot.cuts.map((cut) => ({ ...cut })).toSorted((a, b) => a.start - b.start),
+      settings: normalizeSettings(snapshot.settings),
+      style: snapshot.style === null ? null : { ...snapshot.style },
+    };
+    this.save(workspaceId, next);
+    this.writeHistory(workspaceId, project.id, history);
+    return next;
+  }
+
+  undo(workspaceId: string, projectId?: string | null): EditProject {
+    const project = this.requireProject(workspaceId, projectId);
+    const history = this.readHistory(workspaceId, project.id);
+    const target = history.past.at(-1);
+    if (target === undefined) throw new HostError(ERROR_CODES.BUSY, 'отменять нечего: история правок пуста');
+    return this.applySnapshot(workspaceId, project, target, history, 'undo');
+  }
+
+  redo(workspaceId: string, projectId?: string | null): EditProject {
+    const project = this.requireProject(workspaceId, projectId);
+    const history = this.readHistory(workspaceId, project.id);
+    const target = history.future.at(-1);
+    if (target === undefined) throw new HostError(ERROR_CODES.BUSY, 'повторять нечего: нет отменённых правок');
+    return this.applySnapshot(workspaceId, project, target, history, 'redo');
+  }
+
   private read(workspaceId: string, projectId: string): EditProject | null {
     try {
       const path = this.projectFile(workspaceId, projectId);
       if (!existsSync(path)) return null;
       const parsed = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as unknown;
       if (!isRecord(parsed) || typeof parsed.id !== 'string' || !isRecord(parsed.media)) return null;
-      return parsed as unknown as EditProject;
+      const project = parsed as unknown as EditProject;
+      return { ...project, settings: normalizeSettings(project.settings) };
     } catch {
       return null;
     }
@@ -422,6 +576,9 @@ export class VideoEditorEngine {
       activeProjectId: active?.id ?? null,
       projects: projects.map(summary),
       project: active === null ? null : publicProject(active),
+      history: active === null
+        ? { undoCount: 0, redoCount: 0 }
+        : (() => { const h = this.readHistory(workspaceId, active.id); return { undoCount: h.past.length, redoCount: h.future.length }; })(),
     };
   }
 
@@ -460,7 +617,7 @@ export class VideoEditorEngine {
       transcript: null,
       cuts: [],
       style: null,
-      settings: { format: 'source', draft: true, subtitles: 'off' },
+      settings: normalizeSettings({ format: 'source', draft: true, subtitles: 'off' }),
       renders: [],
       lastRender: null,
     };
@@ -629,6 +786,38 @@ export class VideoEditorEngine {
       updatedAt: nowIso(),
       cuts: [...project.cuts, { id: `cut-${nextNumber}`, start: s, end: e, why: typeof why === 'string' ? why : '' }].toSorted((a, b) => a.start - b.start),
     };
+    this.pushHistory(workspaceId, project);
+    this.save(workspaceId, next);
+    return next;
+  }
+
+  updateCut(workspaceId: string, projectId: string | null | undefined, index: unknown, start: unknown, end: unknown, why?: unknown): EditProject {
+    const project = this.requireProject(workspaceId, projectId);
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 1 || index > project.cuts.length) {
+      throw new HostError(ERROR_CODES.INVALID_ARGUMENT, `index: номер реза от 1 до ${project.cuts.length}`);
+    }
+    if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) {
+      throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'start и end: ожидаются числа в секундах');
+    }
+    const s = round3(Math.max(0, Math.min(start, project.media.duration)));
+    const e = round3(Math.max(0, Math.min(end, project.media.duration)));
+    if (e <= s) throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'end должен быть больше start');
+    const current = project.cuts[index - 1];
+    if (Math.abs(current.start - s) < 0.0005 && Math.abs(current.end - e) < 0.0005 && (why === undefined || why === current.why)) {
+      return project;
+    }
+    const candidate = project.cuts.map((cut, position) => position === index - 1
+      ? { ...cut, start: s, end: e, why: typeof why === 'string' ? why : cut.why }
+      : cut);
+    if (keepSegments(project.media.duration, candidate).length === 0) {
+      throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'нельзя вырезать весь ролик целиком');
+    }
+    const next: EditProject = {
+      ...project,
+      updatedAt: nowIso(),
+      cuts: candidate.toSorted((a, b) => a.start - b.start),
+    };
+    this.pushHistory(workspaceId, project);
     this.save(workspaceId, next);
     return next;
   }
@@ -640,13 +829,16 @@ export class VideoEditorEngine {
     }
     const cuts = project.cuts.filter((_cut, position) => position !== index - 1);
     const next: EditProject = { ...project, updatedAt: nowIso(), cuts };
+    this.pushHistory(workspaceId, project);
     this.save(workspaceId, next);
     return next;
   }
 
   clearCuts(workspaceId: string, projectId: string | null | undefined): EditProject {
     const project = this.requireProject(workspaceId, projectId);
+    if (project.cuts.length === 0) return project;
     const next: EditProject = { ...project, updatedAt: nowIso(), cuts: [] };
+    this.pushHistory(workspaceId, project);
     this.save(workspaceId, next);
     return next;
   }
@@ -680,11 +872,24 @@ export class VideoEditorEngine {
         }
       }
     }
-    let next = project;
+    const merged = [...project.cuts];
     for (const gap of gaps) {
-      const covered = next.cuts.some((cut) => cut.start <= gap.start && cut.end >= gap.end);
-      if (!covered) next = this.addCut(workspaceId, project.id, gap.start, gap.end, gap.why);
+      const covered = merged.some((cut) => cut.start <= gap.start && cut.end >= gap.end);
+      if (!covered) {
+        const nextNumber = merged.reduce((max, cut) => {
+          const match = /^cut-(\d+)$/.exec(cut.id);
+          return match === null ? max : Math.max(max, Number(match[1]));
+        }, 0) + 1;
+        merged.push({ id: `cut-${nextNumber}`, start: gap.start, end: gap.end, why: gap.why });
+      }
     }
+    if (merged.length === project.cuts.length) return project;
+    if (keepSegments(project.media.duration, merged).length === 0) {
+      throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'нельзя вырезать весь ролик целиком');
+    }
+    const next: EditProject = { ...project, updatedAt: nowIso(), cuts: merged.toSorted((a, b) => a.start - b.start) };
+    this.pushHistory(workspaceId, project);
+    this.save(workspaceId, next);
     return next;
   }
 
@@ -707,6 +912,14 @@ export class VideoEditorEngine {
       }
       settings = { ...settings, subtitles: patch.subtitles as SubtitlesMode };
     }
+    for (const key of ['cropX', 'cropY'] as const) {
+      if (patch[key] === undefined) continue;
+      const raw = patch[key];
+      if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < -50 || raw > 50) {
+        throw new HostError(ERROR_CODES.INVALID_ARGUMENT, `${key}: число от -50 до 50 (проценты доступного хода кадрирования)`);
+      }
+      settings = { ...settings, [key]: clampCrop(raw) };
+    }
     const stylePatch: Record<string, unknown> = {};
     for (const key of ['fontName', 'fontSize', 'marginV', 'outline', 'textColor', 'outlineColor', 'bold']) {
       if (patch[key] !== undefined) stylePatch[key] = patch[key];
@@ -714,9 +927,40 @@ export class VideoEditorEngine {
     const style = Object.keys(stylePatch).length > 0
       ? validateStylePatch(project.style ?? defaultStyleFor(settings.format), stylePatch)
       : project.style;
-    const next: EditProject = { ...project, updatedAt: nowIso(), settings, style };
+    const next: EditProject = { ...project, updatedAt: nowIso(), settings: normalizeSettings(settings), style };
+    if (JSON.stringify(snapshotOf(project)) === JSON.stringify(snapshotOf(next))) return project;
+    this.pushHistory(workspaceId, project);
     this.save(workspaceId, next);
     return next;
+  }
+
+  renameProject(workspaceId: string, projectId: string | null | undefined, rawTitle: unknown): EditProject {
+    const project = this.requireProject(workspaceId, projectId);
+    if (typeof rawTitle !== 'string') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'title: ожидается непустая строка');
+    const title = rawTitle.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+    if (title === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'title: ожидается непустое название');
+    if (title === project.title) return project;
+    const next: EditProject = { ...project, updatedAt: nowIso(), title };
+    this.pushHistory(workspaceId, project);
+    this.save(workspaceId, next);
+    return next;
+  }
+
+  /** Deletes the plugin project directory (never the source video, unless it was an uploaded copy). */
+  deleteProject(workspaceId: string, projectId: string | null | undefined): { deletedId: string; title: string; state: EditorState } {
+    const project = this.requireProject(workspaceId, projectId);
+    const dir = resolve(this.projectDir(workspaceId, project.id));
+    const projectsRoot = resolve(this.workspaceDir(workspaceId), 'projects');
+    if (!dir.startsWith(projectsRoot + (process.platform === 'win32' ? '\\' : '/'))) {
+      throw new HostError(ERROR_CODES.INTERNAL, 'некорректный путь проекта');
+    }
+    rmSync(dir, { recursive: true, force: true });
+    const uploadsRoot = resolve(this.workspaceDir(workspaceId), 'uploads');
+    const source = resolve(project.sourcePath);
+    if (source.startsWith(uploadsRoot + (process.platform === 'win32' ? '\\' : '/'))) {
+      try { unlinkSync(source); } catch { /* uploaded copy may already be gone */ }
+    }
+    return { deletedId: project.id, title: project.title, state: this.editorState(workspaceId, null) };
   }
 
   async render(
@@ -744,9 +988,11 @@ export class VideoEditorEngine {
     if (srtPath !== null) writeSrt(srtPath, cues);
     if (assPath !== null) writeAss(assPath, cues, width, height, style);
 
+    const cropXFactor = (0.5 + settings.cropX / 100).toFixed(6);
+    const cropYFactor = (0.5 + settings.cropY / 100).toFixed(6);
     const videoChain = [
       `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos`,
-      `crop=${width}:${height}`,
+      `crop=${width}:${height}:(iw-${width})*${cropXFactor}:(ih-${height})*${cropYFactor}`,
       'setsar=1',
       'format=yuv420p',
       ...(settings.subtitles === 'burn' ? ['ass=subs.ass'] : []),
@@ -831,6 +1077,8 @@ export class VideoEditorEngine {
       duration: media.duration,
       size: statSync(absolutePath).size,
       cuts: project.cuts.length,
+      cropX: settings.cropX,
+      cropY: settings.cropY,
     };
     const updated: EditProject = {
       ...project,
@@ -884,6 +1132,60 @@ export class VideoEditorEngine {
       frames.push({ index: i + 1, time, path: join(dir, relativePath), relativePath });
     }
     return { file, frames };
+  }
+
+  /**
+   * Builds the ffmpeg command for the streaming MSE preview: fragmented MP4 on
+   * stdout, starting at `start`. H.264/AAC sources are remuxed on the fly;
+   * other codecs are transcoded to H.264/AAC. Nothing is buffered on disk.
+   */
+  async previewPlan(
+    workspaceId: string,
+    projectId: string,
+    kind: unknown,
+    startSeconds: unknown,
+  ): Promise<{ file: string; mime: string; transcode: boolean; ffmpeg: string; args: string[]; start: number }> {
+    const { ffmpeg, ffprobe } = resolveFfmpeg(this.options.ffmpeg);
+    const mediaFile = this.mediaFile(workspaceId, projectId, kind);
+    const media = await probeMedia(ffprobe, mediaFile.file);
+    const startRaw = typeof startSeconds === 'number' && Number.isFinite(startSeconds) ? startSeconds : 0;
+    const start = round3(Math.max(0, Math.min(startRaw, Math.max(0, media.duration - 0.05))));
+    const directMime = mseH264Mime(media);
+    const transcode = directMime === null;
+    const mime = directMime ?? `video/mp4; codecs="avc1.4D4028${media.hasAudio ? ',mp4a.40.2' : ''}"`;
+    const args: string[] = [
+      '-hide_banner', '-loglevel', 'error', '-nostdin',
+      '-ss', start.toFixed(3),
+      '-i', mediaFile.file,
+      '-map', '0:v:0',
+      ...(media.hasAudio ? ['-map', '0:a:0?'] : []),
+    ];
+    if (transcode) {
+      args.push(
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p',
+        '-profile:v', 'main', '-level', '4.0', '-g', '60',
+      );
+    } else {
+      args.push('-c:v', 'copy');
+    }
+    if (media.hasAudio) args.push('-c:a', 'aac', '-b:a', '128k', '-ac', '2');
+    else args.push('-an');
+    args.push('-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1');
+    return { file: mediaFile.file, mime, transcode, ffmpeg, args, start };
+  }
+
+  /** Creates a unique destination inside the workspace uploads directory for a browser upload. */
+  uploadTarget(workspaceId: string, rawName: unknown): { file: string; name: string; title: string } {
+    const raw = typeof rawName === 'string' && rawName.trim() !== '' ? rawName : 'video.mp4';
+    const base = basename(raw.replace(/\\/g, '/')).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().slice(-180) || 'video.mp4';
+    const extension = extname(base).toLowerCase();
+    if (!['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.ts', '.mpg', '.mpeg'].includes(extension)) {
+      throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'загрузка поддерживает видеофайлы: mp4, mov, mkv, webm, m4v, avi, ts, mpg, mpeg');
+    }
+    const dir = join(this.workspaceDir(workspaceId), 'uploads');
+    ensureDir(dir);
+    const file = join(dir, `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}-${base}`);
+    return { file, name: base, title: base.slice(0, base.length - extension.length) || 'Видео' };
   }
 
   /** Resolves a safe media path for the UI preview route. */

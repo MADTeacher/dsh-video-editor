@@ -296,17 +296,18 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
   const videoCut: VideoTool = {
     name: 'video_cut',
     description:
-      'Управление резами (удаляемыми интервалами исходного видео, секунды). action=add {start,end,why?}; remove {index с 1}; ' +
-      'clear {}; suggest {silence?} — резы по длинным паузам транскрипта. Возвращает обновлённый проект, keepSegments и outputDuration.',
+      'Управление резами (удаляемыми интервалами исходного видео, секунды). action=add {start,end,why?}; ' +
+      'update {index,start,end,why?}; remove {index с 1}; clear {}; suggest {silence?} — резы по длинным паузам транскрипта. ' +
+      'Возвращает обновлённый проект, keepSegments и outputDuration. Правки обратимы через video_history.',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['add', 'remove', 'clear', 'suggest'] },
+        action: { type: 'string', enum: ['add', 'update', 'remove', 'clear', 'suggest'] },
         projectId: PROJECT_ID_PROPERTY,
         start: { type: 'number', description: 'Начало удаляемого интервала, секунды от начала исходника' },
         end: { type: 'number', description: 'Конец удаляемого интервала (не включается), секунды' },
         why: { type: 'string', description: 'Причина/комментарий к резу' },
-        index: { type: 'integer', description: 'Номер реза для remove, начиная с 1 (в порядке project.cuts)' },
+        index: { type: 'integer', description: 'Номер реза для update/remove, начиная с 1 (в порядке project.cuts)' },
         silence: { type: 'number', description: 'Для suggest: минимальная длительность паузы в секундах (по умолчанию 0.6)' },
       },
       required: ['action'],
@@ -323,10 +324,11 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
         const ws = context.workspace.workspaceId;
         let project;
         if (a.action === 'add') project = editor.addCut(ws, projectId, a.start, a.end, a.why);
+        else if (a.action === 'update') project = editor.updateCut(ws, projectId, a.index, a.start, a.end, a.why);
         else if (a.action === 'remove') project = editor.removeCut(ws, projectId, a.index);
         else if (a.action === 'clear') project = editor.clearCuts(ws, projectId);
         else if (a.action === 'suggest') project = editor.suggestCuts(ws, projectId, a.silence);
-        else return fail(ERROR_CODES.INVALID_ARGUMENT, 'action: add | remove | clear | suggest');
+        else return fail(ERROR_CODES.INVALID_ARGUMENT, 'action: add | update | remove | clear | suggest');
         const state = editor.editorState(ws, project.id);
         return ok({
           project: state.project,
@@ -343,7 +345,8 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
   const videoStyle: VideoTool = {
     name: 'video_style',
     description:
-      'Настройки видео-проекта: формат кадра (source/landscape/vertical/square), draft, режим субтитров (off/srt/burn) ' +
+      'Настройки видео-проекта: формат кадра (source/landscape/vertical/square), draft, режим субтитров (off/srt/burn), ' +
+      'смещение окна кадрирования cropX/cropY (проценты доступного хода -50…50; 0 — центр, + вправо/вниз), ' +
       'и стиль субтитров (fontName, fontSize, marginV, outline, textColor, outlineColor, bold). Не рендерит.',
     parameters: {
       type: 'object',
@@ -359,6 +362,8 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
         textColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
         outlineColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
         bold: { type: 'boolean' },
+        cropX: { type: 'number', minimum: -50, maximum: 50, description: 'Горизонтальное смещение окна кадрирования, % хода (-50…50; 0 — центр)' },
+        cropY: { type: 'number', minimum: -50, maximum: 50, description: 'Вертикальное смещение окна кадрирования, % хода (-50…50; 0 — центр)' },
       },
       additionalProperties: false,
     },
@@ -371,7 +376,7 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
         const a = isRecord(args) ? args : {};
         const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
         const patch: Record<string, unknown> = {};
-        for (const key of ['format', 'draft', 'subtitles', 'fontName', 'fontSize', 'marginV', 'outline', 'textColor', 'outlineColor', 'bold']) {
+        for (const key of ['format', 'draft', 'subtitles', 'fontName', 'fontSize', 'marginV', 'outline', 'textColor', 'outlineColor', 'bold', 'cropX', 'cropY']) {
           if (a[key] !== undefined) patch[key] = a[key];
         }
         const project = editor.setSettings(context.workspace.workspaceId, projectId, patch);
@@ -389,7 +394,7 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
   const videoRender: VideoTool = {
     name: 'video_render',
     description:
-      'Отрендерить MP4 из активного видео-проекта через ffmpeg: применить резы, кадрирование формата, субтитры (off/srt/burn). ' +
+      'Отрендерить MP4 из активного видео-проекта через ffmpeg: применить резы, кадрирование формата (в т.ч. cropX/cropY), субтитры (off/srt/burn). ' +
       'По умолчанию рендер черновой; draft:false (финальный) — только с явного согласия пользователя. Возвращает render и пути субтитров.',
     parameters: {
       type: 'object',
@@ -399,6 +404,8 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
         draft: { type: 'boolean', description: 'true — черновик (быстрее, половина размера); false — финальный рендер' },
         subtitles: { type: 'string', enum: ['off', 'srt', 'burn'] },
         output: { type: 'string', description: 'Необязательное имя/путь результата внутри каталога видео-проекта' },
+        cropX: { type: 'number', minimum: -50, maximum: 50 },
+        cropY: { type: 'number', minimum: -50, maximum: 50 },
       },
       additionalProperties: false,
     },
@@ -411,7 +418,7 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
         const a = isRecord(args) ? args : {};
         const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
         const patch: Record<string, unknown> = {};
-        for (const key of ['format', 'draft', 'subtitles']) {
+        for (const key of ['format', 'draft', 'subtitles', 'cropX', 'cropY']) {
           if (a[key] !== undefined) patch[key] = a[key];
         }
         const result = await editor.render(context.workspace.workspaceId, projectId, patch, a.output);
@@ -468,6 +475,93 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
     },
   };
 
+  const videoProject: VideoTool = {
+    name: 'video_project',
+    description:
+      'Управление видео-проектом: action=rename {projectId?,title} — переименовать; action=delete {projectId} — удалить проект ' +
+      'вместе с его рендерами и кадрами (исходное видео пользователя не удаляется; удалённый проект не восстановить).',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['rename', 'delete'] },
+        projectId: PROJECT_ID_PROPERTY,
+        title: { type: 'string', description: 'Новое название для rename' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
+        const ws = context.workspace.workspaceId;
+        if (a.action === 'rename') {
+          const project = editor.renameProject(ws, projectId, a.title);
+          const state = editor.editorState(ws, project.id);
+          return ok({ project: state.project, projects: state.projects, history: state.history, note: 'Проект переименован.' });
+        }
+        if (a.action === 'delete') {
+          if (projectId === null) return fail(ERROR_CODES.INVALID_ARGUMENT, 'projectId обязателен для удаления проекта');
+          const deleted = editor.deleteProject(ws, projectId);
+          return ok({
+            deleted: { id: deleted.deletedId, title: deleted.title },
+            projects: deleted.state.projects,
+            activeProject: deleted.state.project,
+            note: 'Видео-проект удалён вместе с рендерами и кадрами. Исходный файл пользователя сохранён.',
+          });
+        }
+        return fail(ERROR_CODES.INVALID_ARGUMENT, 'action: rename | delete');
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
+  const videoHistory: VideoTool = {
+    name: 'video_history',
+    description:
+      'Отменить или повторить последнюю правку проекта (резы, настройки/стиль/кадрирование, переименование). ' +
+      'action=undo | redo. История хранится в проекте (до 50 шагов) и переживает перезагрузку плагина.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['undo', 'redo'] },
+        projectId: PROJECT_ID_PROPERTY,
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      try {
+        const context = toolContext(service, host, exec);
+        if ('denied' in context) return context.denied;
+        if (editor === undefined) return editorUnavailable();
+        const a = isRecord(args) ? args : {};
+        const projectId = typeof a.projectId === 'string' && a.projectId.trim() !== '' ? a.projectId.trim() : null;
+        const ws = context.workspace.workspaceId;
+        const project = a.action === 'undo'
+          ? editor.undo(ws, projectId)
+          : a.action === 'redo'
+            ? editor.redo(ws, projectId)
+            : null;
+        if (project === null) return fail(ERROR_CODES.INVALID_ARGUMENT, 'action: undo | redo');
+        const state = editor.editorState(ws, project.id);
+        return ok({
+          project: state.project,
+          history: state.history,
+          note: a.action === 'undo' ? 'Последняя правка отменена.' : 'Правка повторена.',
+        });
+      } catch (error) {
+        return toEnvelope(error);
+      }
+    },
+  };
+
   return [
     videoState,
     videoGuide,
@@ -479,5 +573,7 @@ export function createVideoTools(host: HostContextLike, service: VideoEditorServ
     videoStyle,
     videoRender,
     videoFrames,
+    videoProject,
+    videoHistory,
   ];
 }
