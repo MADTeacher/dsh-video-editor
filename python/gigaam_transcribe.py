@@ -1,8 +1,8 @@
-"""Transcribe a 16 kHz mono PCM WAV with GigaAM-v4 ONNX models from madvoice.
+"""Transcribe a 16 kHz mono PCM WAV with self-contained GigaAM-v4 ONNX models.
 
-The plugin contains its own ASR adapter and mel/VAD frontend; only model
-weights and the Python runtime (numpy + onnxruntime) come from the configured
-madvoice checkout. Output is one JSON object on stdout.
+The plugin owns the ASR adapter, mel/VAD frontend and model export; models and
+the Python runtime (numpy + onnxruntime) are provisioned under the plugin's
+data directory. Output is one JSON object on stdout.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from video_editor_asr.gigaam import MODEL_FILE, ONNX_DIRS, GigaAmTranscriber  # 
 
 def models_ready(models_dir: Path) -> tuple[bool, str]:
     if not models_dir.is_dir():
-        return False, f"каталог моделей madvoice не найден: {models_dir}"
+        return False, f"каталог моделей GigaAM не найден: {models_dir}"
     missing = []
     for required in (models_dir / "runtime_config_v4.json", models_dir / "silero_vad.onnx"):
         if not required.is_file():

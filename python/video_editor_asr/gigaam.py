@@ -34,7 +34,7 @@ from .mel import LogMelExtractor
 from .vad import CHUNK, SAMPLE_RATE, SileroVAD, split_long_segments, speech_segments
 from .text import split_token
 
-# имена файлов в каталоге моделей (экспорт — madvoice/scripts/export_v4.py)
+# имена файлов в каталоге моделей (экспорт — python/export_gigaam_v4.py плагина)
 CONFIG_FILE = "runtime_config_v4.json"
 MODEL_FILE = "v4_ctc_encoder.onnx"
 ASR_ID = "gigaam-v4-e2e"

@@ -10,9 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { ERROR_CODES, HostError } from './errors.js';
 import {
   ffmpegError,
@@ -22,6 +20,16 @@ import {
   type FfmpegOptions,
   type MediaInfo,
 } from './ffmpeg.js';
+import {
+  ensureFfmpeg,
+  ensureAsrRuntime,
+  asrRuntimeStatus,
+  pluginPythonDir,
+  type AsrProviderOption,
+  type AsrRuntime,
+  type AsrRuntimeOptions,
+  type ProvisionState,
+} from './runtime.js';
 import {
   buildCuesFromSegments,
   buildCuesFromWords,
@@ -106,10 +114,14 @@ export interface EditProject {
 export interface EditorOptions {
   readonly dataDir: string;
   readonly ffmpeg?: FfmpegOptions;
-  readonly madvoicePath?: string;
+  /** Optional existing Python executable with numpy + onnxruntime; otherwise the plugin provisions its own. */
   readonly pythonPath?: string;
-  readonly asrProvider?: 'auto' | 'dml' | 'cpu';
+  /** Optional existing GigaAM models directory; otherwise models are downloaded/exported into <dataDir>/runtime. */
+  readonly asrModelsPath?: string;
+  readonly asrProvider?: AsrProviderOption;
   readonly transcribeScriptPath?: string;
+  /** Override for the directory with gigaam_transcribe.py/export_gigaam_v4.py (defaults to <plugin>/python). */
+  readonly pythonDir?: string;
   readonly renderTimeoutMs?: number;
   readonly transcribeTimeoutMs?: number;
 }
@@ -144,6 +156,17 @@ export interface EditorState {
   readonly projects: readonly ProjectSummary[];
   readonly project: PublicProject | null;
   readonly history: { readonly undoCount: number; readonly redoCount: number };
+  /** Availability of the self-contained runtime (managed downloads or system installs). */
+  readonly runtime: {
+    readonly ffmpeg: 'ready' | 'missing';
+    readonly asr: {
+      readonly state: ProvisionState;
+      readonly provider: string;
+      readonly stage?: string;
+      readonly error?: string;
+      readonly logFile: string;
+    };
+  };
 }
 
 interface HistorySnapshot {
@@ -373,34 +396,6 @@ function validateStylePatch(style: SubtitleStyle, patch: Record<string, unknown>
   return next;
 }
 
-function resolveMadvoice(options: EditorOptions): { dir: string; python: string; models: string } {
-  const configured = options.madvoicePath ?? process.env.DSH_VIDEO_EDITOR_MADVOICE_DIR;
-  const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const candidates = [
-    configured,
-    join(pluginRoot, '..', 'madvoice'),
-    join(homedir(), 'Documents', 'GitHub', 'madvoice'),
-  ].filter((value): value is string => typeof value === 'string' && value.trim() !== '');
-  const dir = candidates.map((value) => resolve(value)).find((value) => existsSync(join(value, 'models')));
-  if (dir === undefined) {
-    throw new HostError(
-      ERROR_CODES.INTERNAL,
-      'каталог madvoice с моделями GigaAM не найден; укажите madvoicePath в cordis.patch.yml или DSH_VIDEO_EDITOR_MADVOICE_DIR',
-    );
-  }
-  const configuredPython = options.pythonPath ?? process.env.DSH_VIDEO_EDITOR_PYTHON;
-  const pythonCandidates = [
-    configuredPython,
-    join(dir, '.venv', 'Scripts', 'python.exe'),
-    join(dir, '.venv', 'bin', 'python'),
-  ].filter((value): value is string => typeof value === 'string' && value.trim() !== '');
-  const python = pythonCandidates.find((value) => existsSync(value));
-  if (python === undefined) {
-    throw new HostError(ERROR_CODES.INTERNAL, 'Python-окружение madvoice (.venv с numpy и onnxruntime) не найдено; укажите pythonPath в конфиге');
-  }
-  return { dir, python, models: join(dir, 'models') };
-}
-
 function renderTarget(format: RenderFormat, source: { width: number; height: number }, draft: boolean): { width: number; height: number } {
   return formatTarget(format, source, draft);
 }
@@ -418,6 +413,58 @@ function scaleStyleForDraft(style: SubtitleStyle): SubtitleStyle {
 /** Video editing engine: project store, ASR sidecar, cuts, subtitles, ffmpeg render and frames. */
 export class VideoEditorEngine {
   constructor(private readonly options: EditorOptions) {}
+
+  private asrOptions(): AsrRuntimeOptions {
+    return {
+      dataDir: this.options.dataDir,
+      ...(this.options.asrProvider !== undefined ? { asrProvider: this.options.asrProvider } : {}),
+      ...(this.options.pythonPath !== undefined ? { pythonPath: this.options.pythonPath } : {}),
+      ...(this.options.asrModelsPath !== undefined ? { asrModelsPath: this.options.asrModelsPath } : {}),
+      ...(this.options.pythonDir !== undefined ? { pythonDir: this.options.pythonDir } : {}),
+    };
+  }
+
+  /** Returns ffmpeg/ffprobe, downloading the managed build into <dataDir>/runtime on first use. */
+  private async ffmpeg(): Promise<{ ffmpeg: string; ffprobe: string }> {
+    return ensureFfmpeg(this.options.dataDir, this.options.ffmpeg ?? {});
+  }
+
+  /** Returns the Python interpreter/models for ASR, provisioning them on first use. */
+  private async asrRuntime(): Promise<AsrRuntime> {
+    return ensureAsrRuntime(this.asrOptions());
+  }
+
+  /** Synchronous runtime snapshot for UI/state: no provisioning is started by this call. */
+  runtimeStatus(): EditorState['runtime'] {
+    let ffmpegReady = false;
+    try {
+      resolveFfmpeg({ ...(this.options.ffmpeg ?? {}), dataDir: this.options.dataDir });
+      ffmpegReady = true;
+    } catch {
+      ffmpegReady = false;
+    }
+    const asr = asrRuntimeStatus(this.asrOptions());
+    return {
+      ffmpeg: ffmpegReady ? 'ready' : 'missing',
+      asr: {
+        state: asr.state,
+        provider: asr.provider,
+        ...(asr.stage !== undefined ? { stage: asr.stage } : {}),
+        ...(asr.error !== undefined ? { error: asr.error } : {}),
+        logFile: asr.logFile,
+      },
+    };
+  }
+
+  /**
+   * Prepares ffmpeg and the local GigaAM runtime ahead of time. Called in the
+   * background when the plugin loads; a failure is non-fatal and is retried by
+   * the next operation that actually needs the runtime.
+   */
+  async warmup(): Promise<void> {
+    await this.ffmpeg();
+    await this.asrRuntime();
+  }
 
   private workspaceDir(workspaceId: string): string {
     return join(this.options.dataDir, 'editor', workspaceKey(workspaceId));
@@ -579,6 +626,7 @@ export class VideoEditorEngine {
       history: active === null
         ? { undoCount: 0, redoCount: 0 }
         : (() => { const h = this.readHistory(workspaceId, active.id); return { undoCount: h.past.length, redoCount: h.future.length }; })(),
+      runtime: this.runtimeStatus(),
     };
   }
 
@@ -600,7 +648,7 @@ export class VideoEditorEngine {
     title?: unknown,
   ): Promise<EditProject> {
     const sourcePath = this.resolveSourcePath(workspaceRoot, rawPath);
-    const { ffprobe } = resolveFfmpeg(this.options.ffmpeg);
+    const { ffprobe } = await this.ffmpeg();
     const media = await probeMedia(ffprobe, sourcePath);
     const id = `p-${Date.now().toString(36)}-${randomBytes(2).toString('hex')}`;
     const createdAt = nowIso();
@@ -629,11 +677,11 @@ export class VideoEditorEngine {
     const project = this.requireProject(workspaceId, projectId);
     if (project.transcript !== null && options.force !== true) return project;
     if (!project.media.hasAudio) throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'в видео нет звуковой дорожки для транскрибации');
-    const { ffmpeg } = resolveFfmpeg(this.options.ffmpeg);
-    const madvoice = resolveMadvoice(this.options);
+    const { ffmpeg } = await this.ffmpeg();
+    const asr = await this.asrRuntime();
     const scriptPath = this.options.transcribeScriptPath ??
       process.env.DSH_VIDEO_EDITOR_TRANSCRIBE_SCRIPT ??
-      join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'python', 'gigaam_transcribe.py');
+      join(pluginPythonDir(this.options.pythonDir), 'gigaam_transcribe.py');
     if (!existsSync(scriptPath)) {
       throw new HostError(ERROR_CODES.INTERNAL, `скрипт транскрибации не найден: ${scriptPath}`);
     }
@@ -645,10 +693,9 @@ export class VideoEditorEngine {
       { cwd: dir, timeoutMs: 5 * 60 * 1000 },
     );
     if (audio.code !== 0) throw ffmpegError(audio);
-    const provider = this.options.asrProvider ?? (process.env.DSH_VIDEO_EDITOR_ASR_PROVIDER as 'auto' | 'dml' | 'cpu' | undefined) ?? 'cpu';
     const result = await runProcess(
-      madvoice.python,
-      [scriptPath, '--wav', join(dir, 'audio.wav'), '--models', madvoice.models, '--provider', provider],
+      asr.python,
+      [scriptPath, '--wav', join(dir, 'audio.wav'), '--models', asr.models, '--provider', asr.provider],
       { cwd: dir, timeoutMs: this.options.transcribeTimeoutMs ?? 45 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 },
     );
     type SidecarResponse = { ok?: boolean; error?: unknown; lang?: unknown; asr?: unknown; words?: unknown };
@@ -970,7 +1017,7 @@ export class VideoEditorEngine {
     output?: unknown,
   ): Promise<{ project: EditProject; render: RenderRecord; srtPath: string | null; assPath: string | null }> {
     let project = this.setSettings(workspaceId, projectId, patch);
-    const { ffmpeg, ffprobe } = resolveFfmpeg(this.options.ffmpeg);
+    const { ffmpeg, ffprobe } = await this.ffmpeg();
     const dir = this.projectDir(workspaceId, project.id);
     const keep = keepSegments(project.media.duration, project.cuts);
     if (keep.length === 0) throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'в монтаже не осталось видео: уберите часть резов');
@@ -1096,7 +1143,7 @@ export class VideoEditorEngine {
     options: { times?: unknown; count?: unknown; source?: unknown } = {},
   ): Promise<{ file: string; frames: Array<{ index: number; time: number; path: string; relativePath: string }> }> {
     const project = this.requireProject(workspaceId, projectId);
-    const { ffmpeg, ffprobe } = resolveFfmpeg(this.options.ffmpeg);
+    const { ffmpeg, ffprobe } = await this.ffmpeg();
     const dir = this.projectDir(workspaceId, project.id);
     const useOutput = options.source === 'output';
     if (useOutput && project.lastRender === null) {
@@ -1145,7 +1192,7 @@ export class VideoEditorEngine {
     kind: unknown,
     startSeconds: unknown,
   ): Promise<{ file: string; mime: string; transcode: boolean; ffmpeg: string; args: string[]; start: number }> {
-    const { ffmpeg, ffprobe } = resolveFfmpeg(this.options.ffmpeg);
+    const { ffmpeg, ffprobe } = await this.ffmpeg();
     const mediaFile = this.mediaFile(workspaceId, projectId, kind);
     const media = await probeMedia(ffprobe, mediaFile.file);
     const startRaw = typeof startSeconds === 'number' && Number.isFinite(startSeconds) ? startSeconds : 0;

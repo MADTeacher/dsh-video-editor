@@ -1,6 +1,6 @@
 {
   "name": "@madteacher/dsh-video-editor",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Video editor plugin for DeepSeek Harness: agent-first montage by transcript (transcribe, cuts, reels, subtitles, render) with a chat tab for review and manual touches.",
   "keywords": [
     "deepseek-harness",

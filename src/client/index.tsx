@@ -192,6 +192,12 @@ const DICT: { ru: Dict; en: Dict } = {
     streamBadge: 'Потоковый предпросмотр (ffmpeg → MSE), память не растёт на весь файл',
     blobBadge: 'Резервный предпросмотр: файл загружен в память',
     streamUnavailableHint: 'MSE недоступен для этого кодека — используется запасной режим.',
+    runtimeReady: 'Локальный рантайм готов: ffmpeg и распознавание GigaAM (CPU). Интернет для работы не нужен.',
+    runtimeFirstRun: 'Первый запуск на этой машине: плагин сам скачает ffmpeg, Python и модели GigaAM (~1,2 ГБ). Это разовая подготовка, прогресс — в журнале {file}.',
+    runtimeProvisioning: 'Идёт разовая подготовка распознавания (Python, ONNX Runtime и модели GigaAM, ~1,2 ГБ)… Это может занять несколько минут; состояние обновится автоматически. Журнал: {file}',
+    runtimeAsrNotInstalled: 'Распознавание GigaAM ещё не подготовлено: при первом запуске «Распознать речь» плагин сам скачает Python и модели (~1,2 ГБ). Журнал: {file}',
+    runtimeAsrError: 'Подготовка распознавания не удалась: {error} Журнал: {file}',
+    runtimeFfmpegMissing: 'ffmpeg ещё не готов: он будет скачан автоматически при первом импорте или рендере (~170 МБ).',
     wordsCount: 'слов',
     transcriptClickHint: 'Нажмите на реплику, чтобы перейти к этому моменту в исходнике.',
     fullText: 'Весь текст',
@@ -377,6 +383,12 @@ const DICT: { ru: Dict; en: Dict } = {
     streamBadge: 'Streaming preview (ffmpeg → MSE), memory is not growing to the whole file',
     blobBadge: 'Fallback preview: the file was loaded into memory',
     streamUnavailableHint: 'MSE is unavailable for this codec; using fallback mode.',
+    runtimeReady: 'Local runtime is ready: ffmpeg and GigaAM transcription (CPU). No internet is needed while working.',
+    runtimeFirstRun: 'First run on this machine: the plugin downloads ffmpeg, Python and GigaAM models itself (~1.2 GB). This is a one-time setup; progress is in {file}.',
+    runtimeProvisioning: 'One-time transcription setup is running (Python, ONNX Runtime and GigaAM models, ~1.2 GB)… This may take a few minutes; the state refreshes automatically. Log: {file}',
+    runtimeAsrNotInstalled: 'GigaAM transcription is not prepared yet: on the first “Transcribe” the plugin downloads Python and models itself (~1.2 GB). Log: {file}',
+    runtimeAsrError: 'Transcription setup failed: {error} Log: {file}',
+    runtimeFfmpegMissing: 'ffmpeg is not ready yet: it will be downloaded automatically on the first import or render (~170 MB).',
     wordsCount: 'words',
     transcriptClickHint: 'Click a cue to jump to that moment in the source.',
     fullText: 'Full text',
@@ -562,6 +574,16 @@ interface EditorState {
   readonly projects: readonly EditorSummary[];
   readonly project: EditorProject | null;
   readonly history?: { readonly undoCount: number; readonly redoCount: number };
+  readonly runtime?: {
+    readonly ffmpeg: 'ready' | 'missing';
+    readonly asr: {
+      readonly state: 'not_installed' | 'provisioning' | 'ready' | 'error';
+      readonly provider: string;
+      readonly stage?: string;
+      readonly error?: string;
+      readonly logFile: string;
+    };
+  };
 }
 
 interface EditorEnvelope extends UiEnvelope {
@@ -1392,6 +1414,9 @@ const CSS = `
 .dsh-ve-crop-row input[type='range'] { flex: 1 1 140px; min-width: 80px; }
 .dsh-ve-preview-mode { margin-left: auto; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); font-size: 11px; color: var(--dsw-alias-label-secondary); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-ve-preview-mode-stream { color: var(--dsw-alias-state-success-primary, #3fb950); border-color: currentColor; }
+.dsh-ve-runtime { margin: 8px 0 0; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-runtime-ok { color: var(--dsw-alias-state-success-primary, #3fb950); }
+.dsh-ve-runtime-error { color: var(--dsw-alias-state-danger-primary, #f85149); }
 .dsh-ve-marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
 .dsh-ve-mark { padding: 8px 10px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); display: flex; flex-direction: column; gap: 2px; }
 .dsh-ve-mark-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
@@ -1570,7 +1595,7 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
     const load = React.useCallback(
       async (
         requestedId: string,
-        options: { silent?: boolean; noticeOnSuccess?: string } = {},
+        options: { silent?: boolean; quiet?: boolean; noticeOnSuccess?: string } = {},
       ): Promise<void> => {
         if (workspaceId === '') {
           setLoadStatus('ready');
@@ -1583,16 +1608,17 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
           if (seq !== loadSeqRef.current) return;
           if (envelope.ok !== true || !isEditorState(envelope.editor)) {
             const detail = envelope.error?.message ?? t('unknownError');
-            if (options.silent === true) {
+            if (options.silent === true && options.quiet !== true) {
               setNotice({ tone: 'error', text: `${t('refreshFailed')}: ${detail}` });
               return;
             }
+            if (options.quiet === true) return;
             setLoadStatus('error');
             setLoadError(detail);
             return;
           }
           if (options.silent === true) {
-            applyEditorState(envelope.editor, options.noticeOnSuccess ?? t('refreshDone'));
+            applyEditorState(envelope.editor, options.quiet === true ? undefined : (options.noticeOnSuccess ?? t('refreshDone')));
           } else {
             applyEditorState(envelope.editor);
           }
@@ -1600,7 +1626,7 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
           if (seq !== loadSeqRef.current) return;
           const detail = error instanceof Error ? error.message : String(error);
           if (options.silent === true) {
-            setNotice({ tone: 'error', text: `${t('refreshFailed')}: ${detail}` });
+            if (options.quiet !== true) setNotice({ tone: 'error', text: `${t('refreshFailed')}: ${detail}` });
             return;
           }
           setLoadStatus('error');
@@ -1627,6 +1653,24 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
       if (workspaceId !== '') void load('');
       else setLoadStatus('ready');
     }, [workspaceId, load]);
+
+    // While the one-time runtime preparation is running, poll the state
+    // quietly so the banner switches to "ready" without user action.
+    const asrRuntimeState = editor?.runtime?.asr.state;
+    const ffmpegRuntimeState = editor?.runtime?.ffmpeg;
+    React.useEffect(() => {
+      if (asrRuntimeState !== 'provisioning' && asrRuntimeState !== 'not_installed') return;
+      let attempts = 0;
+      const timer = window.setInterval(() => {
+        attempts += 1;
+        if (asrRuntimeState === 'not_installed' && attempts > 6) {
+          window.clearInterval(timer);
+          return;
+        }
+        void load(projectId, { silent: true, quiet: true });
+      }, 2500);
+      return () => window.clearInterval(timer);
+    }, [asrRuntimeState, ffmpegRuntimeState, load, projectId]);
 
     const project = editor?.project ?? null;
     const serverSettings = project?.settings;
@@ -2282,6 +2326,26 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
       ? `${formatClock(project.media.duration)} · ${project.media.width}×${project.media.height} · ${project.media.fps > 0 ? `${Number.isInteger(project.media.fps) ? project.media.fps : project.media.fps.toFixed(1)} fps · ` : ''}${project.media.hasAudio ? t('withAudio') : t('noAudio')}`
       : '';
 
+    const runtimeBadge: { tone: 'ok' | 'info' | 'error'; text: string } | null = (() => {
+      const runtime = editor?.runtime;
+      if (runtime === undefined) return null;
+      const log = runtime.asr.logFile;
+      if (runtime.asr.state === 'error') {
+        return { tone: 'error', text: t('runtimeAsrError').replace('{error}', runtime.asr.error ?? t('unknownError')).replace('{file}', log) };
+      }
+      if (runtime.asr.state === 'provisioning') {
+        return { tone: 'info', text: t('runtimeProvisioning').replace('{file}', log) };
+      }
+      if (runtime.asr.state === 'not_installed') {
+        return {
+          tone: 'info',
+          text: (runtime.ffmpeg === 'missing' ? t('runtimeFirstRun') : t('runtimeAsrNotInstalled')).replace('{file}', log),
+        };
+      }
+      if (runtime.ffmpeg === 'missing') return { tone: 'info', text: t('runtimeFfmpegMissing') };
+      return { tone: 'ok', text: t('runtimeReady') };
+    })();
+
     React.useEffect(() => {
       const onKey = (event: KeyboardEvent): void => {
         if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
@@ -2357,6 +2421,10 @@ function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentTy
             <p className={`dsh-ve-notice dsh-ve-notice-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
               {notice.text}
             </p>
+          ) : null}
+
+          {runtimeBadge !== null ? (
+            <p className={`dsh-ve-runtime dsh-ve-runtime-${runtimeBadge.tone}`} role="status">{runtimeBadge.text}</p>
           ) : null}
 
           <input

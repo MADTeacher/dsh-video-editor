@@ -7,6 +7,8 @@ import { ERROR_CODES, HostError } from './errors.js';
 export interface FfmpegOptions {
   readonly ffmpegPath?: string;
   readonly ffprobePath?: string;
+  /** Plugin data dir; managed downloads live in <dataDir>/runtime/ffmpeg. */
+  readonly dataDir?: string;
 }
 
 export interface FfmpegPair {
@@ -89,6 +91,23 @@ function findFileTree(root: string, base: string, maxDepth: number): string | nu
   return null;
 }
 
+/** Directory for the ffmpeg build managed (downloaded) by the plugin itself. */
+export function managedFfmpegRoot(dataDir: string): string {
+  return join(dataDir, 'runtime', 'ffmpeg');
+}
+
+/** Finds ffmpeg + ffprobe inside the plugin-managed runtime directory, or null. */
+export function findManagedFfmpeg(dataDir: string): FfmpegPair | null {
+  const root = managedFfmpegRoot(dataDir);
+  const ffmpeg = findFileTree(root, 'ffmpeg', 4);
+  if (ffmpeg === null) return null;
+  try {
+    return { ffmpeg, ffprobe: siblingFfprobe(ffmpeg) };
+  } catch {
+    return null;
+  }
+}
+
 /** Locates an ffmpeg build installed by WinGet (the default full build on this machine). */
 function findWingetFfmpeg(): string | null {
   if (process.platform !== 'win32') return null;
@@ -128,6 +147,10 @@ export function resolveFfmpeg(options: FfmpegOptions = {}): FfmpegPair {
     if (isFile(trimmed)) ffmpeg = trimmed;
     else if (existsSync(trimmed)) ffmpeg = inDirectory(trimmed, 'ffmpeg');
   }
+  if (ffmpeg === null && typeof options.dataDir === 'string' && options.dataDir.trim() !== '') {
+    const managed = findManagedFfmpeg(options.dataDir);
+    if (managed !== null) ffmpeg = managed.ffmpeg;
+  }
   if (ffmpeg === null) ffmpeg = findInPath('ffmpeg');
   if (ffmpeg === null) ffmpeg = findWingetFfmpeg();
   if (ffmpeg === null) {
@@ -150,6 +173,7 @@ export interface RunOptions {
   readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly maxBuffer?: number;
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 /** Runs a child process without a shell and captures UTF-8 output. */
@@ -159,6 +183,7 @@ export function runProcess(file: string, args: readonly string[], options: RunOp
   return new Promise((resolve, reject) => {
     const child = spawn(file, [...args], {
       cwd: options.cwd,
+      env: options.env === undefined ? process.env : { ...process.env, ...options.env },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -194,7 +219,7 @@ export function runProcess(file: string, args: readonly string[], options: RunOp
     child.on('error', (error) => finish(error));
     child.on('close', (code) => {
       if (timedOut) {
-        finish(new HostError(ERROR_CODES.INTERNAL, `операция ffmpeg превысила лимит времени ${Math.round(timeoutMs / 1000)} с`));
+        finish(new HostError(ERROR_CODES.INTERNAL, `операция превысила лимит времени ${Math.round(timeoutMs / 1000)} с`));
         return;
       }
       finish({ code: code ?? -1, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') });

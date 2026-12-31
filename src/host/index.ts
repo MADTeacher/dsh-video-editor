@@ -31,10 +31,10 @@ export interface PluginConfig {
   /** Optional ffmpeg/ffprobe overrides; by default PATH and the WinGet build are probed. */
   readonly ffmpegPath?: string;
   readonly ffprobePath?: string;
-  /** Checkout containing GigaAM models and the Python runtime (default: sibling ../madvoice or ~/Documents/GitHub/madvoice). */
-  readonly madvoicePath?: string;
-  /** Python executable override for the GigaAM sidecar; by default <madvoice>/.venv is used. */
+  /** Optional existing Python executable with numpy + onnxruntime; by default the plugin provisions its own under <dataDir>/runtime. */
   readonly pythonPath?: string;
+  /** Optional existing GigaAM models directory; by default the plugin downloads/exports models into <dataDir>/runtime. */
+  readonly asrModelsPath?: string;
   /** ONNX Runtime provider for GigaAM: auto, dml or cpu (default cpu). */
   readonly asrProvider?: 'auto' | 'dml' | 'cpu';
 }
@@ -71,8 +71,8 @@ export function apply(ctx: unknown, rawConfig: unknown = {}): void {
   const editorOptions: EditorOptions = {
     dataDir,
     ...(ffmpegOverride !== undefined ? { ffmpeg: ffmpegOverride } : {}),
-    ...(text('madvoicePath') !== undefined ? { madvoicePath: text('madvoicePath') } : {}),
     ...(text('pythonPath') !== undefined ? { pythonPath: text('pythonPath') } : {}),
+    ...(text('asrModelsPath') !== undefined ? { asrModelsPath: text('asrModelsPath') } : {}),
     ...(provider === 'auto' || provider === 'dml' || provider === 'cpu' ? { asrProvider: provider } : {}),
   };
   const editor = new VideoEditorEngine(editorOptions);
@@ -87,4 +87,12 @@ export function apply(ctx: unknown, rawConfig: unknown = {}): void {
   registerRoutes(ctx, service, gate, editor);
   gate.install();
   gate.syncAll();
+  // First load on a clean machine: fetch/build the plugin's private runtime
+  // (ffmpeg, managed CPython, GigaAM models) in the background. Every
+  // operation also awaits the same single-flight preparation on demand.
+  if (process.env.DSH_VIDEO_EDITOR_AUTO_PROVISION !== '0') {
+    void editor.warmup().catch((error: unknown) => {
+      console.warn(`[video-editor] фоновая подготовка рантайма не удалась: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
 }

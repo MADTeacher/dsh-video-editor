@@ -57,8 +57,7 @@ def transcribe(
         from .gigaam import GigaAmTranscriber
 
         if models_dir is None:
-            # ../madvoice/models — соседний чекаут рядом с video-editor
-            models_dir = Path(__file__).resolve().parents[3] / "madvoice" / "models"
+            raise ValueError("models_dir is required: модели GigaAM подготавливаются в каталоге данных плагина")
         t = GigaAmTranscriber(models_dir, provider=provider)
         return t.transcribe(wav16k)
     if backend == "whisper":
