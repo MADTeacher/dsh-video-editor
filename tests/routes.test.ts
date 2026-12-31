@@ -51,6 +51,32 @@ describe('UI commands (runUiCommand)', () => {
     expect(synced).toHaveLength(2);
   });
 
+  it('enables and disables an open workspace by id without a session', async () => {
+    const { service, host, gate, synced } = setup();
+    const enabled = await runUiCommand(host, service, gate, { command: 'workspace_enable', workspaceId: 'ws-1' });
+    expect(enabled.status).toBe(200);
+    expect(enabled.body).toMatchObject({
+      ok: true,
+      enabled: true,
+      project: { workspaceId: 'ws-1', path: 'C:/projects/video', title: 'Видео' },
+    });
+    expect(synced).toHaveLength(1);
+    expect(service.isSessionEnabled(host, 'sess-1')).toBe(true);
+
+    const disabled = await runUiCommand(host, service, gate, { command: 'workspace_disable', workspaceId: 'ws-1' });
+    expect(disabled.body).toMatchObject({ ok: true, enabled: false, project: { workspaceId: 'ws-1' } });
+    expect(synced).toHaveLength(2);
+    expect(service.isSessionEnabled(host, 'sess-1')).toBe(false);
+
+    const missing = await runUiCommand(host, service, gate, { command: 'workspace_enable', workspaceId: '' });
+    expect(missing.status).toBe(400);
+    expect(missing.body).toMatchObject({ ok: false, error: { code: 'E400' } });
+
+    const unknown = await runUiCommand(host, service, gate, { command: 'workspace_enable', workspaceId: 'missing' });
+    expect(unknown.body).toMatchObject({ ok: false, error: { code: 'E404' } });
+    expect(synced).toHaveLength(2);
+  });
+
   it('injects a selection into the live agent and records it', async () => {
     const { service, host, gate, agents } = setup();
     await runUiCommand(host, service, gate, { command: 'project_enable', sessionId: 'sess-1' });
@@ -142,6 +168,13 @@ describe('HTTP routes registration', () => {
       body: JSON.stringify({ command: 'project_enable', sessionId: 'sess-1' }),
     }));
     expect(await uiResponse.json()).toMatchObject({ ok: true, enabled: true });
+
+    const workspaceResponse = await handlers.ui(new Request('http://127.0.0.1:1/video-editor/ui', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ command: 'workspace_disable', workspaceId: 'ws-1' }),
+    }));
+    expect(await workspaceResponse.json()).toMatchObject({ ok: true, enabled: false });
 
     const invalidJson = await handlers.ui(new Request('http://127.0.0.1:1/video-editor/ui', {
       method: 'POST',

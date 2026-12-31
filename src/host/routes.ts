@@ -69,6 +69,7 @@ export interface UiRequest {
   readonly command: unknown;
   readonly args?: unknown;
   readonly sessionId?: unknown;
+  readonly workspaceId?: unknown;
 }
 
 /** The single implementation behind POST /video-editor/ui (shared with tests). */
@@ -83,9 +84,25 @@ export async function runUiCommand(
     if (command === null || !(UI_COMMANDS as readonly string[]).includes(command)) {
       throw new HostError(ERROR_CODES.INVALID_ARGUMENT, `неизвестная команда; доступны: ${UI_COMMANDS.join(', ')}`);
     }
+    const args = isRecord(request.args) ? request.args : {};
+
+    // The global Video panel knows the selected Harness project (workspace) by
+    // id and does not depend on any particular active session.
+    if (command === 'workspace_enable' || command === 'workspace_disable') {
+      const workspaceId = typeof request.workspaceId === 'string' ? request.workspaceId.trim() : '';
+      if (workspaceId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+      const project = command === 'workspace_enable'
+        ? service.enableWorkspace(host, workspaceId)
+        : service.disableWorkspace(host, workspaceId);
+      gate.syncAll();
+      return {
+        status: 200,
+        body: ok({ project, enabled: command === 'workspace_enable' }),
+      };
+    }
+
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
     if (sessionId === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'sessionId: ожидается непустая строка');
-    const args = isRecord(request.args) ? request.args : {};
 
     if (command === 'state') {
       const state = service.projectState(host, sessionId);

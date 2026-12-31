@@ -57,6 +57,18 @@ export function makeFakeHost(sessions: Record<string, FakeSession>): { host: Fak
           defaultEnvironmentId: `env-${entry.workspaceId}`,
         };
       },
+      get(workspaceId: string) {
+        for (const entry of Object.values(sessions)) {
+          if (entry.workspaceId === workspaceId) {
+            return {
+              id: entry.workspaceId,
+              title: entry.title,
+              defaultEnvironmentId: `env-${entry.workspaceId}`,
+            };
+          }
+        }
+        return undefined;
+      },
       environments: {
         mainDirectory(environmentId: string): string | undefined {
           const id = environmentId.replace(/^env-/, '');

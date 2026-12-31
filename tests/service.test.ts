@@ -52,6 +52,29 @@ describe('VideoEditorService', () => {
     expect(() => service.enableSession(host, 'unknown')).toThrowError(/не привязана к проекту/);
   });
 
+  it('enables and disables a known workspace by id without a session', () => {
+    const { service, host, registry } = setup();
+    const project = service.enableWorkspace(host, 'ws-2');
+    expect(project).toEqual({ workspaceId: 'ws-2', path: 'D:/other', title: 'Другое' });
+    expect(registry.isEnabled('ws-2')).toBe(true);
+    expect(registry.isEnabled('ws-1')).toBe(false);
+    expect(service.listEnabled().map((item) => item.workspaceId)).toEqual(['ws-2']);
+
+    expect(service.disableWorkspace(host, 'ws-2')).toMatchObject({ workspaceId: 'ws-2', title: 'Другое' });
+    expect(registry.isEnabled('ws-2')).toBe(false);
+  });
+
+  it('rejects an unknown workspace on enable, but can clean up a stale disabled record', () => {
+    const { service, host, registry } = setup();
+    expect(() => service.enableWorkspace(host, 'missing')).toThrowError(/не найден/);
+    expect(() => service.enableWorkspace(host, '  ')).toThrowError(/workspaceId/);
+
+    registry.enable({ workspaceId: 'stale', path: 'C:/old', title: 'Старый' });
+    expect(service.disableWorkspace(host, 'stale')).toEqual({ workspaceId: 'stale', path: 'C:/old', title: 'Старый' });
+    expect(registry.isEnabled('stale')).toBe(false);
+    expect(() => service.disableWorkspace(host, 'missing')).toThrowError(/не найден/);
+  });
+
   it('finds the latest selection in durable session history first', async () => {
     const { service, host, agents } = setup();
     const { record, message } = buildSelectionMessage('sess-1', { kind: 'from-history' });

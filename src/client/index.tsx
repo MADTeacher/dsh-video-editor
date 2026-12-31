@@ -15,11 +15,13 @@
  * table (`require('react')`). No DSH Client package is imported at runtime.
  */
 import React from 'react';
+import type { ProjectRecord } from '../shared/contracts.js';
 
 const NS = 'video-editor';
 const PACKAGE_ID = '@madteacher/dsh-video-editor';
 const TAB_ID = 'video-editor';
 const TAB_ORDER = 30;
+const PANEL_ORDER = 20;
 const PROBE_ID = 'video-editor-probe';
 const PROJECTS_URL = '/video-editor/projects';
 const UI_URL = '/video-editor/ui';
@@ -44,13 +46,43 @@ const DICT: { ru: Dict; en: Dict } = {
     sendSelection: 'Отправить выделение агенту',
     sending: 'Отправка…',
     disableProject: 'Выключить для этого проекта',
-    commandHint: 'Включить снова: отправьте в чат команду /video_editor enable. Статус: /video_editor status.',
+    commandHint: 'Включить снова: выберите проект в панели «Видео» в левом меню или отправьте в чат команду /video_editor enable.',
     selectionSent: 'Выделение передано агенту. Он увидит его в следующем сообщении; если чат ждёт — напишите агенту задачу.',
     selectionFailed: 'Не удалось передать выделение',
     disableFailed: 'Не удалось выключить редактор',
     disabledNotice: 'Редактор выключен для проекта: вкладка сейчас закроется.',
     unknownError: 'неизвестная ошибка',
     noProject: 'Сессия не привязана к проекту DSH — редактор включается только для проектов (workspace).',
+    panel: 'Видео',
+    panelTitle: 'Видеоредактор',
+    panelSubtitle: 'Подключите видеоредактор к проекту, открытому в Harness. Вкладка «Видео» рядом с Chat и инструменты агента появятся только в выбранном проекте.',
+    panelConnectedCount: 'Подключено проектов',
+    panelNoConnections: 'Проекты не подключены',
+    panelLoading: 'Загрузка…',
+    panelLoadErrorBadge: 'Плагин недоступен',
+    panelProjectsLoading: 'Загружаю подключённые проекты…',
+    panelLoadErrorTitle: 'Не удалось получить список подключённых проектов',
+    panelConnectedUnavailable: 'Список подключённых проектов сейчас недоступен.',
+    panelRetry: 'Повторить',
+    panelStatusUnknown: 'Состояние неизвестно',
+    panelProjectCard: 'Проект для видеоредактора',
+    panelProjectIntro: 'Выберите уже открытый в Harness проект. В нём появится вкладка «Видео» рядом с Chat, а агент этого проекта получит инструменты видеоредактора.',
+    panelNoWorkspacesTitle: 'В Harness нет открытых проектов',
+    panelNoWorkspacesBody: 'Добавьте проект в левом меню Harness — он сразу появится в этом списке.',
+    panelSelectLabel: 'Открытый проект',
+    panelStatusEnabled: 'Вкладка подключена',
+    panelStatusDisabled: 'Вкладка не подключена',
+    panelEnable: 'Подключить вкладку «Видео»',
+    panelDisable: 'Отключить видеоредактор',
+    panelWorking: 'Применяю…',
+    panelEnabledNotice: 'Вкладка «Видео» подключена к проекту',
+    panelDisabledNotice: 'Вкладка «Видео» отключена от проекта',
+    panelToggleFailed: 'Не удалось изменить подключение',
+    panelConnectedTitle: 'Подключённые проекты',
+    panelConnectedEmpty: 'Пока ни один проект не подключён.',
+    panelSessions: 'Сессий в проекте',
+    panelCommandHint: 'В чате проекта по-прежнему работают команды /video_editor enable, disable и status.',
+    panelFootnote: 'Сейчас доступен каркас этапа 0: вкладка, инструменты состояния и передача выделения. Монтажный пайплайн появится следующими этапами.',
   },
   en: {
     tab: 'Video',
@@ -69,13 +101,43 @@ const DICT: { ru: Dict; en: Dict } = {
     sendSelection: 'Send selection to agent',
     sending: 'Sending…',
     disableProject: 'Disable for this project',
-    commandHint: 'Enable again: send /video_editor enable in chat. Status: /video_editor status.',
+    commandHint: 'Enable again: select the project in the Video panel in the left sidebar or send /video_editor enable in chat.',
     selectionSent: 'Selection sent to the agent. It will see it on its next message; if the chat is idle, send the agent a task.',
     selectionFailed: 'Could not send the selection',
     disableFailed: 'Could not disable the editor',
     disabledNotice: 'The editor is disabled for this project; the tab is closing.',
     unknownError: 'unknown error',
     noProject: 'This session is not attached to a DSH project — the editor can be enabled for projects (workspaces) only.',
+    panel: 'Video',
+    panelTitle: 'Video editor',
+    panelSubtitle: 'Connect the video editor to a project open in Harness. The Video tab beside Chat and the agent tools appear only in the selected project.',
+    panelConnectedCount: 'Connected projects',
+    panelNoConnections: 'No projects connected',
+    panelLoading: 'Loading…',
+    panelLoadErrorBadge: 'Plugin unavailable',
+    panelProjectsLoading: 'Loading connected projects…',
+    panelLoadErrorTitle: 'Could not load the connected projects',
+    panelConnectedUnavailable: 'The connected projects list is unavailable right now.',
+    panelRetry: 'Retry',
+    panelStatusUnknown: 'Status unknown',
+    panelProjectCard: 'Project for the video editor',
+    panelProjectIntro: 'Choose a project that is already open in Harness. It gets the Video tab beside Chat, and its agent gets the video editor tools.',
+    panelNoWorkspacesTitle: 'No open projects in Harness',
+    panelNoWorkspacesBody: 'Add a project in the left Harness sidebar — it will appear in this list right away.',
+    panelSelectLabel: 'Open project',
+    panelStatusEnabled: 'Tab connected',
+    panelStatusDisabled: 'Tab not connected',
+    panelEnable: 'Connect the Video tab',
+    panelDisable: 'Disconnect the video editor',
+    panelWorking: 'Applying…',
+    panelEnabledNotice: 'The Video tab is connected to project',
+    panelDisabledNotice: 'The Video tab is disconnected from project',
+    panelToggleFailed: 'Could not change the connection',
+    panelConnectedTitle: 'Connected projects',
+    panelConnectedEmpty: 'No project is connected yet.',
+    panelSessions: 'Sessions in project',
+    panelCommandHint: 'The /video_editor enable, disable and status commands still work in the project chat.',
+    panelFootnote: 'Stage 0 scaffold is active: the tab, state tools and selection bridge. The editing pipeline arrives in the next stages.',
   },
 };
 
@@ -127,6 +189,12 @@ interface UiEnvelope {
   readonly [key: string]: unknown;
 }
 
+interface ProjectsState {
+  readonly projects: readonly ProjectRecord[];
+  readonly status: 'loading' | 'ready' | 'error';
+  readonly error: string;
+}
+
 interface Bridge {
   setView(component: React.ComponentType<Record<string, unknown>>): void;
   start(): void;
@@ -135,6 +203,10 @@ interface Bridge {
   unreport(token: symbol): void;
   sendSelection(sessionId: string, selection: Record<string, unknown>): Promise<UiEnvelope>;
   disableProject(sessionId: string): Promise<UiEnvelope>;
+  enableWorkspace(workspaceId: string): Promise<UiEnvelope>;
+  disableWorkspace(workspaceId: string): Promise<UiEnvelope>;
+  subscribe(listener: () => void): () => void;
+  getProjectState(): ProjectsState;
   refreshProjects(): Promise<void>;
 }
 
@@ -145,12 +217,39 @@ interface SlotsLike {
 
 function createBridge(slots: SlotsLike, t: (key: string) => string): Bridge {
   const probes = new Map<symbol, ActiveInfo>();
+  const listeners = new Set<() => void>();
   let enabledIds = new Set<string>();
+  let projectsState: ProjectsState = { projects: [], status: 'loading', error: '' };
+  let projectsKey = '[]';
   let viewComponent: React.ComponentType<Record<string, unknown>> | null = null;
   let disposeView: (() => void) | null = null;
   let disposed = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let clearTimer: ReturnType<typeof setTimeout> | null = null;
+  let refreshSeq = 0;
+
+  const notify = (): void => {
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch {
+        // A single unmounted subscriber must not stop the rest from updating.
+      }
+    }
+  };
+
+  const setProjectsState = (
+    next: readonly ProjectRecord[],
+    status: ProjectsState['status'],
+    error: string,
+  ): void => {
+    const key = JSON.stringify(next);
+    enabledIds = new Set(next.map((project) => project.workspaceId));
+    if (key === projectsKey && status === projectsState.status && error === projectsState.error) return;
+    projectsKey = key;
+    projectsState = { projects: next, status, error };
+    notify();
+  };
 
   const latest = (): ActiveInfo | null => {
     let last: ActiveInfo | null = null;
@@ -196,24 +295,40 @@ function createBridge(slots: SlotsLike, t: (key: string) => string): Bridge {
 
   const refreshProjects = async (): Promise<void> => {
     if (disposed) return;
+    const seq = ++refreshSeq;
     try {
       const response = await fetch(PROJECTS_URL, {
         method: 'GET',
         credentials: 'same-origin',
         headers: { accept: 'application/json' },
       });
-      if (!response.ok) return;
-      const body = (await response.json()) as { ok?: boolean; projects?: Array<{ workspaceId?: unknown }> };
-      if (body && body.ok === true && Array.isArray(body.projects)) {
-        enabledIds = new Set(
-          body.projects
-            .map((item) => (typeof item?.workspaceId === 'string' ? item.workspaceId : ''))
-            .filter((id) => id !== ''),
-        );
-        sync();
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body = (await response.json()) as {
+        ok?: boolean;
+        projects?: unknown;
+        error?: { message?: unknown };
+      };
+      if (disposed || seq !== refreshSeq) return;
+      if (!body || body.ok !== true || !Array.isArray(body.projects)) {
+        const detail = typeof body?.error?.message === 'string' ? body.error.message : 'некорректный ответ Host';
+        throw new Error(detail);
       }
-    } catch {
-      // Host may be restarting; the next poll retries.
+      const next: ProjectRecord[] = [];
+      for (const item of body.projects as Array<Record<string, unknown>>) {
+        if (item === null || typeof item !== 'object' || typeof item.workspaceId !== 'string' || item.workspaceId === '') continue;
+        next.push({
+          workspaceId: item.workspaceId,
+          title: typeof item.title === 'string' ? item.title : '',
+          path: typeof item.path === 'string' ? item.path : '',
+          enabledAt: typeof item.enabledAt === 'string' ? item.enabledAt : '',
+        });
+      }
+      setProjectsState(next, 'ready', '');
+      sync();
+    } catch (error) {
+      if (disposed || seq !== refreshSeq) return;
+      // Keep the last known list, but never present it as fresh after a failure.
+      setProjectsState(projectsState.projects, 'error', error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -294,6 +409,25 @@ function createBridge(slots: SlotsLike, t: (key: string) => string): Bridge {
       await refreshProjects();
       return envelope;
     },
+    async enableWorkspace(workspaceId) {
+      const envelope = await postUi({ command: 'workspace_enable', workspaceId });
+      await refreshProjects();
+      return envelope;
+    },
+    async disableWorkspace(workspaceId) {
+      const envelope = await postUi({ command: 'workspace_disable', workspaceId });
+      await refreshProjects();
+      return envelope;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getProjectState() {
+      return projectsState;
+    },
     refreshProjects,
   };
 }
@@ -345,6 +479,333 @@ function makeProbe(bridge: Bridge): React.ComponentType<Record<string, unknown>>
   };
 }
 
+interface WorkspaceItem {
+  readonly workspaceId: string;
+  readonly title: string;
+  readonly path: string;
+  readonly sessionCount: number;
+}
+
+function projectTitle(value: unknown, path: string, workspaceId: string): string {
+  if (typeof value === 'string' && value !== '') return value;
+  if (path !== '') {
+    const parts = path.split(/[\\/]/).filter(Boolean);
+    const last = parts[parts.length - 1];
+    if (last !== undefined && last !== '') return last;
+  }
+  return workspaceId;
+}
+
+/** The selector returns a primitive string, so React can compare snapshots by value. */
+function workspacesForSnapshot(snapshot: unknown): string {
+  const items =
+    typeof snapshot === 'object' && snapshot !== null
+      ? ((snapshot as { items?: unknown }).items as unknown[] | undefined)
+      : undefined;
+  if (!Array.isArray(items)) return '[]';
+  const result: WorkspaceItem[] = [];
+  for (const entry of items) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const workspaceId = typeof rec.workspaceId === 'string' ? rec.workspaceId : '';
+    if (workspaceId === '') continue;
+    const path = typeof rec.path === 'string' ? rec.path : '';
+    result.push({
+      workspaceId,
+      path,
+      title: projectTitle(rec.title, path, workspaceId),
+      sessionCount: Array.isArray(rec.sessionIds) ? rec.sessionIds.length : 0,
+    });
+  }
+  return JSON.stringify(result);
+}
+
+function parseWorkspaceItems(packed: string): WorkspaceItem[] {
+  try {
+    const raw = JSON.parse(packed) as unknown;
+    if (!Array.isArray(raw)) return [];
+    const result: WorkspaceItem[] = [];
+    for (const entry of raw) {
+      if (entry === null || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      if (typeof rec.workspaceId !== 'string' || rec.workspaceId === '') continue;
+      result.push({
+        workspaceId: rec.workspaceId,
+        title: typeof rec.title === 'string' && rec.title !== '' ? rec.title : rec.workspaceId,
+        path: typeof rec.path === 'string' ? rec.path : '',
+        sessionCount: typeof rec.sessionCount === 'number' && Number.isFinite(rec.sessionCount) ? rec.sessionCount : 0,
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+/** Global "Video" panel in the left sidebar: picks an open Harness project. */
+function makePanelIcon(): React.ComponentType<Record<string, unknown>> {
+  return function VideoEditorPanelIcon(props: Record<string, unknown>): React.ReactElement {
+    const raw = props.size;
+    const size = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 18;
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+        <path d="M3 9h18" />
+        <path d="M7.2 4.5 9.3 9M12 4.5 14.1 9M16.8 4.5 18.9 9" />
+        <path d="m10.2 12.4 4.4 2.6-4.4 2.6z" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  };
+}
+
+function makePanelPage(bridge: Bridge, t: (key: string) => string): React.ComponentType<Record<string, unknown>> {
+  return function VideoEditorPanel(props: Record<string, unknown>): React.ReactElement {
+    const useWorkspaces = props.useWorkspaces as ((selector: (snapshot: unknown) => string) => string) | undefined;
+    const packed = typeof useWorkspaces === 'function' ? useWorkspaces(workspacesForSnapshot) : '[]';
+    const workspaces = React.useMemo(() => parseWorkspaceItems(packed), [packed]);
+    const subscribe = React.useCallback((listener: () => void) => bridge.subscribe(listener), [bridge]);
+    const getSnapshot = React.useCallback(() => bridge.getProjectState(), [bridge]);
+    const projectState = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    const enabledProjects = projectState.projects;
+    const status = projectState.status;
+    const loadError = projectState.error;
+    const enabledIds = React.useMemo(
+      () => new Set(enabledProjects.map((project) => project.workspaceId)),
+      [enabledProjects],
+    );
+    const [selectedId, setSelectedId] = React.useState('');
+    const [busyId, setBusyId] = React.useState<string | null>(null);
+    const [notice, setNotice] = React.useState<{ tone: 'ok' | 'info' | 'error'; text: string } | null>(null);
+    const selectRef = React.useRef<HTMLSelectElement | null>(null);
+    const primaryActionRef = React.useRef<HTMLButtonElement | null>(null);
+    const pendingFocusRef = React.useRef<'select' | 'primary' | null>(null);
+
+    React.useEffect(() => {
+      if (workspaces.length === 0) {
+        if (selectedId !== '') setSelectedId('');
+        return;
+      }
+      if (workspaces.some((workspace) => workspace.workspaceId === selectedId)) return;
+      const preferred = workspaces.find((workspace) => enabledIds.has(workspace.workspaceId)) ?? workspaces[0];
+      setSelectedId(preferred.workspaceId);
+    }, [workspaces, enabledIds, selectedId]);
+
+    React.useEffect(() => {
+      void bridge.refreshProjects();
+    }, [bridge]);
+
+    // Disabling the last row removes its button from the DOM. Move focus to a
+    // stable control after the operation settles instead of dropping it to body.
+    React.useEffect(() => {
+      if (busyId !== null) return;
+      const target = pendingFocusRef.current;
+      if (target === null) return;
+      pendingFocusRef.current = null;
+      if (target === 'select') selectRef.current?.focus();
+      else primaryActionRef.current?.focus();
+    }, [busyId, enabledProjects, selectedId]);
+
+    const selected = workspaces.find((workspace) => workspace.workspaceId === selectedId) ?? null;
+    const selectedEnabled = selected !== null && enabledIds.has(selected.workspaceId);
+    const busy = busyId !== null;
+    const statusUnknown = status === 'loading' || (status === 'error' && enabledProjects.length === 0);
+    const canAct = status === 'ready' && !busy;
+
+    const toggle = async (
+      workspaceId: string,
+      title: string,
+      enable: boolean,
+      focusAfter: 'select' | 'primary',
+    ): Promise<void> => {
+      if (busyId !== null) return;
+      pendingFocusRef.current = focusAfter;
+      setBusyId(workspaceId);
+      setNotice(null);
+      try {
+        const envelope = enable
+          ? await bridge.enableWorkspace(workspaceId)
+          : await bridge.disableWorkspace(workspaceId);
+        if (envelope.ok === true) {
+          const base = enable ? t('panelEnabledNotice') : t('panelDisabledNotice');
+          setNotice({ tone: enable ? 'ok' : 'info', text: `${base} «${title}».` });
+        } else {
+          setNotice({
+            tone: 'error',
+            text: `${t('panelToggleFailed')}: ${envelope.error?.message ?? t('unknownError')}`,
+          });
+        }
+      } catch (error) {
+        setNotice({
+          tone: 'error',
+          text: `${t('panelToggleFailed')}: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      } finally {
+        setBusyId(null);
+      }
+    };
+
+    const headerBadgeText = status === 'error'
+      ? t('panelLoadErrorBadge')
+      : status === 'loading' && enabledProjects.length === 0
+        ? t('panelLoading')
+        : enabledProjects.length > 0
+          ? `${t('panelConnectedCount')}: ${enabledProjects.length}`
+          : t('panelNoConnections');
+    const headerBadgeClass = status === 'error'
+      ? 'dsh-ve-badge dsh-ve-badge-error'
+      : enabledProjects.length > 0 && status === 'ready'
+        ? 'dsh-ve-badge'
+        : 'dsh-ve-badge dsh-ve-badge-muted';
+    const selectedBadgeText = statusUnknown
+      ? status === 'loading'
+        ? t('panelLoading')
+        : t('panelStatusUnknown')
+      : selectedEnabled
+        ? t('panelStatusEnabled')
+        : t('panelStatusDisabled');
+    const selectedBadgeClass = !statusUnknown && selectedEnabled
+      ? 'dsh-ve-badge'
+      : 'dsh-ve-badge dsh-ve-badge-muted';
+
+    return (
+      <div className="dsh-ve-root">
+        <style>{CSS}</style>
+        <div className="dsh-ve-inner dsh-ve-panel">
+          <header className="dsh-ve-page-head">
+            <div>
+              <h1 className="dsh-ve-page-title">{t('panelTitle')}</h1>
+              <p className="dsh-ve-subtitle">{t('panelSubtitle')}</p>
+            </div>
+            <span className={headerBadgeClass}>{headerBadgeText}</span>
+          </header>
+
+          {status === 'error' ? (
+            <div className="dsh-ve-alert" role="alert">
+              <div className="dsh-ve-alert-text">
+                <span className="dsh-ve-alert-title">{t('panelLoadErrorTitle')}</span>
+                {loadError !== '' ? <span className="dsh-ve-alert-detail">{loadError}</span> : null}
+              </div>
+              <button
+                type="button"
+                className="dsh-ve-btn dsh-ve-btn-small"
+                onClick={() => void bridge.refreshProjects()}
+              >
+                {t('panelRetry')}
+              </button>
+            </div>
+          ) : null}
+
+          <section className="dsh-ve-card">
+            <h2>{t('panelProjectCard')}</h2>
+            <p>{t('panelProjectIntro')}</p>
+            {workspaces.length === 0 ? (
+              <div className="dsh-ve-empty">
+                <div className="dsh-ve-empty-title">{t('panelNoWorkspacesTitle')}</div>
+                <p className="dsh-ve-note">{t('panelNoWorkspacesBody')}</p>
+              </div>
+            ) : selected !== null ? (
+              <>
+                <label className="dsh-ve-field">
+                  <span className="dsh-ve-field-label">{t('panelSelectLabel')}</span>
+                  <select
+                    ref={selectRef}
+                    className="dsh-ve-select"
+                    value={selected.workspaceId}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setSelectedId(event.target.value);
+                      setNotice(null);
+                    }}
+                  >
+                    {workspaces.map((workspace) => (
+                      <option key={workspace.workspaceId} value={workspace.workspaceId}>
+                        {workspace.path !== '' ? `${workspace.title} — ${workspace.path}` : workspace.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="dsh-ve-selected">
+                  <div className="dsh-ve-selected-main">
+                    <div className="dsh-ve-ws-title">{selected.title}</div>
+                    <div className="dsh-ve-ws-path dsh-ve-mono">{selected.path !== '' ? selected.path : '—'}</div>
+                    <div className="dsh-ve-meta">{`${t('panelSessions')}: ${selected.sessionCount}`}</div>
+                  </div>
+                  <span className={selectedBadgeClass}>{selectedBadgeText}</span>
+                </div>
+                <div className="dsh-ve-actions">
+                  <button
+                    ref={primaryActionRef}
+                    type="button"
+                    className={selectedEnabled ? 'dsh-ve-btn' : 'dsh-ve-btn dsh-ve-btn-primary'}
+                    disabled={!canAct}
+                    onClick={() => void toggle(selected.workspaceId, selected.title, !selectedEnabled, 'primary')}
+                  >
+                    {busyId === selected.workspaceId
+                      ? t('panelWorking')
+                      : selectedEnabled
+                        ? t('panelDisable')
+                        : t('panelEnable')}
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </section>
+
+          {notice !== null ? (
+            <p className={`dsh-ve-notice dsh-ve-notice-${notice.tone}`} role="status">
+              {notice.text}
+            </p>
+          ) : null}
+
+          <section className="dsh-ve-card">
+            <h2>{t('panelConnectedTitle')}</h2>
+            {status === 'loading' && enabledProjects.length === 0 ? (
+              <p className="dsh-ve-note" role="status">{t('panelProjectsLoading')}</p>
+            ) : status === 'error' && enabledProjects.length === 0 ? (
+              <p className="dsh-ve-note">{t('panelConnectedUnavailable')}</p>
+            ) : enabledProjects.length === 0 ? (
+              <p className="dsh-ve-note">{t('panelConnectedEmpty')}</p>
+            ) : (
+              <ul className="dsh-ve-conn-list">
+                {enabledProjects.map((project) => (
+                  <li key={project.workspaceId} className="dsh-ve-conn-row">
+                    <div className="dsh-ve-conn-main">
+                      <div className="dsh-ve-ws-title">{project.title !== '' ? project.title : project.workspaceId}</div>
+                      <div className="dsh-ve-ws-path dsh-ve-mono">{project.path !== '' ? project.path : '—'}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="dsh-ve-btn dsh-ve-btn-small"
+                      disabled={!canAct}
+                      onClick={() => void toggle(project.workspaceId, project.title !== '' ? project.title : project.workspaceId, false, 'select')}
+                    >
+                      {busyId === project.workspaceId ? t('panelWorking') : t('panelDisable')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <p className="dsh-ve-footnote">{t('panelCommandHint')}</p>
+          <p className="dsh-ve-footnote">{t('panelFootnote')}</p>
+        </div>
+      </div>
+    );
+  };
+}
+
 const CSS = `
 .dsh-ve-root {
   box-sizing: border-box;
@@ -374,7 +835,7 @@ const CSS = `
   border-radius: 12px;
   padding: 16px 18px;
 }
-.dsh-ve-card h3 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+.dsh-ve-card h3, .dsh-ve-card h2 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
 .dsh-ve-card p { margin: 0 0 8px; font-size: 13px; line-height: 1.55; color: var(--dsw-alias-label-secondary); }
 .dsh-ve-list { margin: 0 0 8px; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--dsw-alias-label-primary); }
 .dsh-ve-note { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
@@ -392,12 +853,67 @@ const CSS = `
 }
 .dsh-ve-btn:hover:not(:disabled) { border-color: var(--dsw-alias-brand-primary); }
 .dsh-ve-btn:disabled { opacity: 0.55; cursor: default; }
+.dsh-ve-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dsh-ve-btn-primary { color: var(--dsw-alias-bg-base); background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); }
 .dsh-ve-btn-primary:hover:not(:disabled) { border-color: var(--dsw-alias-label-primary); opacity: 0.9; }
+.dsh-ve-btn-small { padding: 5px 10px; border-radius: 7px; font-size: 12.5px; }
 .dsh-ve-hint { margin: 0 0 4px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
 .dsh-ve-notice { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 13px; line-height: 1.5; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); }
 .dsh-ve-notice-ok { color: var(--dsw-alias-state-success-primary); }
 .dsh-ve-notice-error { color: var(--dsw-alias-state-error-primary); }
+.dsh-ve-panel { max-width: 920px; }
+.dsh-ve-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.dsh-ve-page-title { margin: 0 0 6px; font-size: 20px; line-height: 28px; font-weight: 500; letter-spacing: 0; }
+.dsh-ve-badge-muted { color: var(--dsw-alias-label-secondary); }
+.dsh-ve-badge-muted::before { background: var(--dsw-alias-label-secondary); }
+.dsh-ve-badge-error { color: var(--dsw-alias-state-error-primary); }
+.dsh-ve-badge-error::before { background: var(--dsw-alias-state-error-primary); }
+.dsh-ve-alert {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-ve-alert-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 280px; }
+.dsh-ve-alert-title { font-size: 13px; font-weight: 600; color: var(--dsw-alias-state-error-primary); }
+.dsh-ve-alert-detail { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-ve-field { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 14px; }
+.dsh-ve-field-label { font-size: 12.5px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-select {
+  box-sizing: border-box; width: 100%; height: 38px;
+  padding: 0 10px 0 12px; border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit; font-size: 13.5px;
+}
+.dsh-ve-select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dsh-ve-select:disabled { opacity: 0.6; }
+.dsh-ve-selected {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 12px 14px; margin-bottom: 14px; border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-ve-selected-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dsh-ve-selected .dsh-ve-badge { flex: none; }
+.dsh-ve-ws-title { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.dsh-ve-ws-path { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-ve-meta { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-ve-empty {
+  padding: 14px; border-radius: 10px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-ve-empty-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-ve-conn-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; }
+.dsh-ve-conn-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 11px 0; border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-ve-conn-row:first-child { border-top: 0; padding-top: 4px; }
+.dsh-ve-conn-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dsh-ve-footnote { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
 `;
 
 function makeView(bridge: Bridge, t: (key: string) => string): React.ComponentType<Record<string, unknown>> {
@@ -579,12 +1095,39 @@ const plugin: ClientPlugin = {
     const bridge = createBridge(slots, t);
     const View = makeView(bridge, t);
     const Probe = makeProbe(bridge);
+    const PanelIcon = makePanelIcon();
+    const PanelPage = makePanelPage(bridge, t);
     bridge.setView(View);
 
     effect(() => {
       bridge.start();
       return () => bridge.dispose();
     }, 'video-editor: bridge');
+
+    // The plugin's own global page in the left sidebar: always present while the
+    // plugin is active, independent of the currently open project.
+    effect(
+      () =>
+        slots.inject('sidebar.panellist', () =>
+          slots.register(
+            {
+              name: 'sidebar.panellist',
+              id: TAB_ID,
+              order: PANEL_ORDER,
+              label: () => t('panel'),
+            },
+            PanelIcon,
+          ),
+        ),
+      'video-editor: sidebar panel icon',
+    );
+    effect(
+      () =>
+        slots.inject('main', () =>
+          slots.register({ name: 'main', key: TAB_ID }, PanelPage),
+        ),
+      'video-editor: sidebar panel page',
+    );
 
     effect(
       () =>

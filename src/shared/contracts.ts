@@ -51,7 +51,7 @@ export interface SelectionEnvelope {
   readonly data: Record<string, JsonValue>;
 }
 
-/** Agent tool names owned by this plugin (used for scoped deny masks and envelopes). */
+/** Agent tool names owned by this plugin. */
 export const VIDEO_TOOL_NAMES = [
   'video_state',
   'video_guide',
@@ -65,6 +65,8 @@ export const UI_COMMANDS = [
   'state',
   'project_enable',
   'project_disable',
+  'workspace_enable',
+  'workspace_disable',
   'selection_set',
 ] as const;
 

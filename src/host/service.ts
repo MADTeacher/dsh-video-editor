@@ -12,6 +12,7 @@ export interface HostContextLike {
 
 type WorkspaceRegistryLike = {
   resolveBySession?(sessionId: string): unknown;
+  get?(workspaceId: string): unknown;
   environments?: {
     mainDirectory?(environmentId: string): string | undefined;
     get?(environmentId: string): { resources?: Array<{ path?: string }>; path?: string } | undefined;
@@ -41,6 +42,45 @@ function pickService(host: HostContextLike | null | undefined, name: string): un
   return (host as unknown as Record<string, unknown>)[name];
 }
 
+/** Projects a DSH Workspace record into the plugin's ProjectInfo shape. */
+function projectFromWorkspace(wr: WorkspaceRegistryLike, found: unknown): ProjectInfo | null {
+  if (typeof found !== 'object' || found === null) return null;
+  const workspace = found as Record<string, unknown>;
+  const workspaceId =
+    typeof workspace.id === 'string' && workspace.id !== ''
+      ? workspace.id
+      : typeof workspace.workspaceId === 'string'
+        ? workspace.workspaceId
+        : '';
+  if (workspaceId === '') return null;
+  const environmentId = typeof workspace.defaultEnvironmentId === 'string' ? workspace.defaultEnvironmentId : '';
+  let path = '';
+  try {
+    const environments = wr.environments;
+    if (environments !== undefined && environmentId !== '') {
+      if (typeof environments.mainDirectory === 'function') {
+        const main = environments.mainDirectory(environmentId);
+        if (typeof main === 'string') path = main;
+      }
+      if (path === '' && typeof environments.get === 'function') {
+        const env = environments.get(environmentId);
+        const first = env?.resources?.[0]?.path;
+        if (typeof first === 'string') path = first;
+        else if (typeof env?.path === 'string') path = env.path;
+      }
+    }
+  } catch {
+    path = '';
+  }
+  const title =
+    typeof workspace.title === 'string' && workspace.title !== ''
+      ? workspace.title
+      : path !== ''
+        ? path.split(/[\\/]/).filter(Boolean).pop() ?? path
+        : workspaceId;
+  return { workspaceId, path, title };
+}
+
 /** Domain service shared by agent tools, slash commands, HTTP routes, and the Client tab. */
 export class VideoEditorService {
   private readonly selections = new Map<string, SelectionEnvelope>();
@@ -55,47 +95,11 @@ export class VideoEditorService {
     if (typeof sessionId !== 'string' || sessionId.trim() === '') return null;
     const wr = pickService(host, 'workspaceRegistry') as WorkspaceRegistryLike | undefined;
     if (wr === undefined || typeof wr.resolveBySession !== 'function') return null;
-    let workspace: Record<string, unknown> | undefined;
     try {
-      const found = wr.resolveBySession(sessionId);
-      if (typeof found === 'object' && found !== null) workspace = found as Record<string, unknown>;
+      return projectFromWorkspace(wr, wr.resolveBySession(sessionId));
     } catch {
-      workspace = undefined;
+      return null;
     }
-    if (workspace === undefined) return null;
-    const workspaceId =
-      typeof workspace.id === 'string' && workspace.id !== ''
-        ? workspace.id
-        : typeof workspace.workspaceId === 'string'
-          ? workspace.workspaceId
-          : '';
-    if (workspaceId === '') return null;
-    const environmentId = typeof workspace.defaultEnvironmentId === 'string' ? workspace.defaultEnvironmentId : '';
-    let path = '';
-    try {
-      const environments = wr.environments;
-      if (environments !== undefined && environmentId !== '') {
-        if (typeof environments.mainDirectory === 'function') {
-          const main = environments.mainDirectory(environmentId);
-          if (typeof main === 'string') path = main;
-        }
-        if (path === '' && typeof environments.get === 'function') {
-          const env = environments.get(environmentId);
-          const first = env?.resources?.[0]?.path;
-          if (typeof first === 'string') path = first;
-          else if (typeof env?.path === 'string') path = env.path;
-        }
-      }
-    } catch {
-      path = '';
-    }
-    const title =
-      typeof workspace.title === 'string' && workspace.title !== ''
-        ? workspace.title
-        : path !== ''
-          ? path.split(/[\\/]/).filter(Boolean).pop() ?? path
-          : workspaceId;
-    return { workspaceId, path, title };
   }
 
   projectState(host: HostContextLike, sessionId: string): { project: ProjectInfo | null; enabled: boolean } {
@@ -115,6 +119,56 @@ export class VideoEditorService {
 
   disableSession(host: HostContextLike, sessionId: string): ProjectInfo {
     const project = this.requireProject(host, sessionId);
+    this.registry.disable(project.workspaceId);
+    return project;
+  }
+
+  /** Resolves an existing DSH workspace by id, without requiring a live session. */
+  requireWorkspace(host: HostContextLike, workspaceId: string): ProjectInfo {
+    const id = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    if (id === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+    const wr = pickService(host, 'workspaceRegistry') as WorkspaceRegistryLike | undefined;
+    if (wr === undefined || typeof wr.get !== 'function') {
+      throw new HostError(ERROR_CODES.NOT_FOUND, 'реестр проектов DSH недоступен');
+    }
+    let found: unknown;
+    try {
+      found = wr.get(id);
+    } catch {
+      found = undefined;
+    }
+    const project = projectFromWorkspace(wr, found);
+    if (project === null) {
+      throw new HostError(ERROR_CODES.NOT_FOUND, 'проект (workspace) не найден в DSH');
+    }
+    return project;
+  }
+
+  enableWorkspace(host: HostContextLike, workspaceId: string): ProjectInfo {
+    const project = this.requireWorkspace(host, workspaceId);
+    this.registry.enable({ workspaceId: project.workspaceId, path: project.path, title: project.title });
+    return project;
+  }
+
+  /**
+   * Disables a project by workspace id. A stale enabled record whose workspace
+   * was removed from DSH can still be cleaned up; only enabling needs a known
+   * open workspace.
+   */
+  disableWorkspace(host: HostContextLike, workspaceId: string): ProjectInfo {
+    const id = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    if (id === '') throw new HostError(ERROR_CODES.INVALID_ARGUMENT, 'workspaceId: ожидается непустая строка');
+    let project: ProjectInfo | null = null;
+    try {
+      project = this.requireWorkspace(host, id);
+    } catch (error) {
+      if (!(error instanceof HostError) || error.code !== ERROR_CODES.NOT_FOUND) throw error;
+    }
+    if (project === null) {
+      const record = this.registry.get(id);
+      if (record === undefined) throw new HostError(ERROR_CODES.NOT_FOUND, 'проект (workspace) не найден в DSH');
+      project = { workspaceId: record.workspaceId, path: record.path, title: record.title };
+    }
     this.registry.disable(project.workspaceId);
     return project;
   }
