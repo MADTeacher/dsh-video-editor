@@ -12,6 +12,15 @@
   ],
   "private": true,
   "license": "MIT",
+  "author": "Stanislav Chernyshev (https://github.com/MADTeacher)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MADTeacher/dsh-video-editor.git"
+  },
+  "homepage": "https://github.com/MADTeacher/dsh-video-editor#readme",
+  "bugs": {
+    "url": "https://github.com/MADTeacher/dsh-video-editor/issues"
+  },
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -30,7 +39,9 @@
     "python",
     "icon.svg",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",

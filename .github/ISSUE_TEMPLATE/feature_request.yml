@@ -1,0 +1,32 @@
+name: Предложение
+description: Идея новой возможности или улучшения
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решает
+      description: Опишите ситуацию, в которой текущих возможностей не хватает.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Как вы видите новую возможность в чате, вкладке «Видео» или в конфигурации плагина.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы и обходные пути
+      description: Что вы пробовали или какие есть другие варианты.
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Дополнительный контекст
+      description: Ограничения по платформе, примеры, ссылки. Без секретов и приватных данных.

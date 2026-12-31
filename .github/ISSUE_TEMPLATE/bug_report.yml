@@ -1,0 +1,67 @@
+name: Сообщение об ошибке
+description: Что-то работает не так, как описано в README или гайде
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за сообщение! Не прикладывайте секреты, токены, личные пути и приватные видео.
+        Об уязвимостях сообщайте приватно по инструкции в `SECURITY.md`.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: Что произошло
+      description: Кратко опишите проблему и её последствия.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Открыл(а) вкладку «Видео» в проекте ...
+        2. Вызвал(а) инструмент video_... с параметрами ...
+        3. Увидел(а) ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+      description: Что должно было произойти вместо этого.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи и сообщения об ошибке
+      description: Код ошибки (`E400`/`E409`/`E500` и т.п.), текст сообщения, при подготовке рантайма — последние строки `runtime/provision.log` без персональных данных.
+      render: text
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Окружение
+      placeholder: |
+        ОС: Windows 11 / Ubuntu 24.04 / macOS ...
+        Версия DSH Desktop:
+        Версия плагина: 0.4.0
+        Откуда ffmpeg: системный / управляемый рантайм / ffmpegPath
+        asrProvider: cpu / dml / auto
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверка перед отправкой
+      options:
+        - label: Я поискал(а) похожие Issues и не нашёл(ла) решения.
+          required: true
+        - label: В сообщении нет секретов, токенов и личных данных.
+          required: true
