@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Video editor",
+    "description": "Video editor for DeepSeek Harness: the chat agent edits video by transcript (transcription, cuts, reels, subtitles, rendering), while the Video editor tab next to Chat is for review, selection hand-off, and occasional manual touches. Enable it per project with /video_editor enable; other projects get neither the tab nor the agent tools."
+  }
+}
